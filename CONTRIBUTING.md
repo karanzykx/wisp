@@ -41,9 +41,11 @@ open dist/Wisp.app
 ## Before you open a pull request
 
 ```bash
-shellcheck -s bash engine/wisp.sh scripts/build.sh tests/e2e.sh   # must print nothing
+shellcheck -s bash engine/wisp.sh scripts/*.sh tests/*.sh      # must print nothing
 engine/wisp.sh --self-test                                         # must end with "All self-tests passed."
 tests/e2e.sh                                                       # must end with "0 failed"
+tests/apps.sh                                                      # scanner and uninstaller, same rule
+tests/update.sh                                                    # updater, same rule
 scripts/build.sh                                                   # must produce a universal Wisp.dmg
 ```
 
@@ -59,6 +61,16 @@ CI runs the same four steps on every pull request.
    a default category. It can be offered with the risk `review` / `reinstall` / `permanent`, off by default, with a
    confirmation.
 5. **Stay bash 3.2 compatible.** macOS still ships bash 3.2: no associative arrays, no `mapfile`, no `${var,,}`.
+
+## Rules for the uninstaller
+
+Changes in `remove/` move people's apps and files, so: no permanent delete, no password prompts, never touch a file while
+its app is still installed, and add a refuse case and an allow case to `tests/apps.sh` for anything you change.
+
+## Rules for the updater
+
+`update/` decides what gets installed on people's Macs. Never weaken the signature, version or bundle checks, and add a
+refuse case to `tests/update_test.swift` for anything you change.
 
 ## Adding a tool
 
@@ -92,10 +104,16 @@ Most new tools are a single line in `TOOL_CACHES` in `engine/wisp.sh`: `<categor
    heading, and update the compare links at the bottom of the changelog. Releases below 1.0.0 are labelled *preview*
    automatically.
 2. Commit, then tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
-3. The **Release** workflow checks the tag matches the engine version, runs the tests, builds the DMG, and publishes it
-   with its SHA-256 to GitHub Releases.
+3. The **Release** workflow checks the tag matches the engine version, runs the tests, builds the DMG, signs it for
+   in-app updates, and publishes it with its SHA-256 to GitHub Releases.
 4. Update `version` and `sha256` in `Casks/wisp.rb` of the
    [homebrew-tap](https://github.com/karanzykx/homebrew-tap) repository.
+
+### Update signing
+
+Run `scripts/setup-updates.sh` once. It creates the key pair, keeps the private half outside the repository, writes
+`update/public-key.txt` to commit, and prints the command that adds the private half as the `WISP_UPDATE_KEY` secret.
+Back the private key up: without it, installed copies cannot take another in-app update and users must download by hand.
 
 ### Notarised builds
 

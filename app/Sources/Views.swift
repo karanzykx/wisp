@@ -136,35 +136,35 @@ struct DiskBar: View {
 // MARK: - Root
 
 enum Tab: String, CaseIterable {
-    case clean = "Clean", files = "Large Files", history = "History", settings = "Settings"
+    case clean = "Clean", apps = "Apps", files = "Large Files", history = "History", preferences = "Preferences"
     var symbol: String {
         switch self {
         case .clean: return "sparkles"
+        case .apps: return "square.grid.2x2"
         case .files: return "doc.text.magnifyingglass"
         case .history: return "clock"
-        case .settings: return "gearshape"
+        case .preferences: return "gearshape"
         }
     }
 }
 
 struct RootView: View {
     @ObservedObject var e = Engine.shared
-    @State private var tab: Tab = {
-        let raw = ProcessInfo.processInfo.environment["WISP_TAB"] ?? ""
-        return Tab.allCases.first { $0.rawValue.lowercased().hasPrefix(raw.lowercased()) && !raw.isEmpty } ?? .clean
-    }()
+    @ObservedObject var nav = Navigation.shared
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Theme.background.edgesIgnoringSafeArea(.all)
             VStack(spacing: 0) {
-                TabBar(tab: $tab).padding(.top, 12).padding(.bottom, 6)
+                TabBar(tab: $nav.tab).padding(.top, 12).padding(.bottom, 6)
+                UpdateBanner()
                 Group {
-                    switch tab {
+                    switch nav.tab {
                     case .clean:    CleanView(e: e)
+                    case .apps:     AppsView()
                     case .files:    LargeFilesView(e: e)
                     case .history:  HistoryView(e: e)
-                    case .settings: SettingsView(e: e)
+                    case .preferences: PreferencesView(e: e)
                     }
                 }
             }
@@ -640,6 +640,7 @@ struct HistoryView: View {
 
             ScrollView {
                 LazyVStack(spacing: 8) {
+                    UninstallHistory()
                     ForEach(e.history) { r in
                         Card {
                             HStack(spacing: 12) {
@@ -660,139 +661,5 @@ struct HistoryView: View {
                 .padding(.horizontal, 30).padding(.bottom, 16)
             }
         }
-    }
-}
-
-// MARK: - Settings tab
-
-struct SettingsView: View {
-    @ObservedObject var e: Engine
-    @State private var keepText = ""
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Settings").font(.system(size: 22, weight: .semibold, design: .rounded)).foregroundColor(.white)
-
-                section("Never clean these",
-                        "Anything listed here is skipped by every clean, no matter what. Add a file, a folder, or an app-folder name such as Cursor.") {
-                    ForEach(e.keepEntries, id: \.self) { entry in
-                        listRow(entry) { e.removeKeep(entry) }
-                    }
-                    if e.keepEntries.isEmpty { Text("Nothing added yet.").font(.system(size: 11, design: .rounded)).foregroundColor(Theme.faint) }
-                    HStack(spacing: 8) {
-                        TextField("Folder name or ~/path", text: $keepText, onCommit: addTyped)
-                            .textFieldStyle(RoundedBorderTextFieldStyle()).font(.system(size: 12))
-                        Button("Add") { addTyped() }.buttonStyle(SoftButtonStyle())
-                        Button("Choose…") { choose(directoriesOnly: false) { e.addKeep(Config.storable($0)) } }.buttonStyle(SoftButtonStyle())
-                    }
-                }
-
-                section("Cleaning rules", "Applied the next time you scan.") {
-                    Stepper(value: $e.logDays, in: 1...90) {
-                        Text("Delete logs older than \(e.logDays) days").font(.system(size: 12, design: .rounded)).foregroundColor(.white.opacity(0.9))
-                    }
-                    Stepper(value: $e.depDays, in: 14...365, step: 7) {
-                        Text("Call a project idle after \(e.depDays) days").font(.system(size: 12, design: .rounded)).foregroundColor(.white.opacity(0.9))
-                    }
-                }
-
-                section("Project folders to check for old dependencies",
-                        "Looked at automatically: ~/Projects, ~/Developer, ~/Code, ~/dev, ~/src, ~/workspace, ~/Sites, ~/git, ~/repos and the JetBrains project folders. Add others here. Desktop, Documents and Downloads are never scanned.") {
-                    ForEach(e.rootEntries, id: \.self) { entry in
-                        listRow(entry) { e.removeRoot(entry) }
-                    }
-                    HStack {
-                        Button("Add folder…") {
-                            choose(directoriesOnly: true) { url in
-                                if url.path.hasPrefix(NSHomeDirectory() + "/") { e.addRoot(Config.storable(url)) }
-                                else { e.showToast("Pick a folder inside your home folder.") }
-                            }
-                        }.buttonStyle(SoftButtonStyle())
-                        Spacer()
-                    }
-                }
-
-                section("Safety check",
-                        "Runs the cleaner's built-in tests on this Mac: it must refuse documents, keychains, browser logins and passkeys, and only delete what it should.") {
-                    HStack(spacing: 10) {
-                        Button(action: { e.runSelfTest() }) { Text(e.testState == .running ? "Testing…" : "Run safety check") }
-                            .buttonStyle(SoftButtonStyle()).disabled(e.testState == .running)
-                        switch e.testState {
-                        case .passed: Badge(text: "All checks passed", color: Theme.good)
-                        case .failed: Badge(text: "A check failed. Do not clean", color: Theme.bad)
-                        default: EmptyView()
-                        }
-                        Spacer()
-                    }
-                    switch e.testState {
-                    case .passed(let l), .failed(let l):
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(Array(l.enumerated()), id: \.offset) { _, line in
-                                Text(line).font(.system(size: 10, design: .monospaced)).foregroundColor(line.hasPrefix("✗") ? Theme.bad : Theme.dim)
-                            }
-                        }
-                    default: EmptyView()
-                    }
-                }
-
-                section("About", nil) {
-                    Text("Wisp \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · cleaner engine \(e.scriptVersion) · \(arch) · macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
-                        .font(.system(size: 11, design: .rounded)).foregroundColor(Theme.dim)
-                    HStack { Button("Open log folder") { e.openLogs() }.buttonStyle(SoftButtonStyle()); Spacer() }
-                }
-            }
-            .padding(.horizontal, 30).padding(.vertical, 16)
-        }
-        .onAppear { e.reloadConfig(); e.loadVersion() }
-    }
-
-    private var arch: String {
-        #if arch(arm64)
-        return "Apple Silicon"
-        #else
-        return "Intel"
-        #endif
-    }
-
-    private func addTyped() {
-        let t = keepText.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty else { return }
-        e.addKeep(t); keepText = ""
-    }
-
-    private func choose(directoriesOnly: Bool, _ done: @escaping (URL) -> Void) {
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = !directoriesOnly
-        p.allowsMultipleSelection = true
-        p.showsHiddenFiles = true
-        p.directoryURL = URL(fileURLWithPath: NSHomeDirectory())
-        if p.runModal() == .OK { p.urls.forEach(done) }
-    }
-
-    private func section<C: View>(_ title: String, _ subtitle: String?, @ViewBuilder _ content: () -> C) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(title).font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundColor(.white)
-                if let s = subtitle {
-                    Text(s).font(.system(size: 11, design: .rounded)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
-                }
-                content()
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func listRow(_ text: String, remove: @escaping () -> Void) -> some View {
-        HStack {
-            Text(text).font(.system(size: 12, design: .rounded)).foregroundColor(.white.opacity(0.9)).lineLimit(1).truncationMode(.middle)
-            Spacer()
-            Button(action: remove) { Image(systemName: "xmark.circle.fill") }
-                .buttonStyle(PlainButtonStyle()).foregroundColor(Theme.faint).help("Remove")
-        }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.05)))
     }
 }

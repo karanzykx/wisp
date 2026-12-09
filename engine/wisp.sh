@@ -24,6 +24,11 @@
 #    wisp --yes         no prompts; takes each prompt's default
 #                                      (safe items yes, costly/risky items no)
 #    wisp --dry-run --yes   preview exactly what --yes would do
+#  Apps (from the app bundle)
+#    wisp apps                      installed apps, their size, source and last use
+#    wisp apps info <name>          every file that belongs to one app, and why
+#    wisp apps uninstall <name>     warnings and plan first, then move to the Trash
+#    wisp apps restore <id>         put an uninstall back (ids: wisp apps history)
 #  Options
 #    -n, --dry-run     preview only
 #    -y, --yes         accept the default answer of every prompt
@@ -56,8 +61,21 @@
 
 set -uo pipefail
 
+# ── Subcommands ──────────────────────────────────────────────────────────────
+if [[ "${1:-}" == "apps" ]]; then
+  shift
+  self="${BASH_SOURCE[0]}"
+  while [[ -L "$self" ]]; do          # `wisp` is usually a symlink into the app bundle
+    link="$(readlink "$self")"
+    if [[ "$link" == /* ]]; then self="$link"; else self="$(dirname "$self")/$link"; fi
+  done
+  helper="$(cd "$(dirname "$self")" && pwd)/../MacOS/wisp-apps"
+  [[ -x "$helper" ]] || { echo "wisp apps needs the app bundle. Build it with scripts/build.sh and run dist/Wisp.app/Contents/Resources/wisp.sh apps" >&2; exit 1; }
+  exec "$helper" "$@"
+fi
+
 # ── Options ──────────────────────────────────────────────────────────────────
-VERSION="0.1.0"
+VERSION="0.2.0"
 DRY_RUN=false; ASSUME_YES=false; SYSTEM=false; MAINT=false; LOG_DAYS=7
 APP_MODE=false; NO_REPORT=false; SELF_TEST=false; ONLY=""; INSIGHTS=false; LIST_TARGETS=false; DEP_DAYS=90
 

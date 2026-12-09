@@ -19,7 +19,7 @@ Your files, browser logins, passkeys and passwords are never touched.
 [Homebrew](#install) · [How it stays safe](docs/SAFETY.md) · [How it works](docs/HOW_IT_WORKS.md) ·
 [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
-> **Status: preview release (v0.1.0).** Wisp is tested and usable, but it is early: behaviour can still change between
+> **Status: preview release (v0.2.0).** Wisp is tested and usable, but it is early: behaviour can still change between
 > 0.x versions, and the app is not notarised by Apple. New versions are small and numbered; what is planned next is
 > in the [Roadmap](#roadmap). Ideas and bug reports are very welcome.
 
@@ -55,7 +55,10 @@ brew install --cask karanzykx/tap/wisp
 ```
 
 This installs `Wisp.app` and also puts a `wisp` command on your `PATH` for the terminal.
-Update with `brew upgrade --cask wisp`, remove with `brew uninstall --zap --cask wisp`.
+Update with `brew update && brew upgrade --cask wisp`, remove with `brew uninstall --zap --cask wisp`.
+
+Recent Homebrew versions ask you to trust third-party taps. If it says the tap is not trusted, run
+`brew trust --cask karanzykx/tap/wisp` and install again. That trusts this one app and nothing else.
 
 ### Direct download
 
@@ -85,9 +88,9 @@ The Homebrew cask removes that quarantine flag for you after verifying the downl
 
 ## Using the app
 
-| Clean | Large Files | Settings |
+| Clean | Large Files | Preferences |
 |:--:|:--:|:--:|
-| <img src="docs/images/clean.png" alt="Clean tab"> | <img src="docs/images/files.png" alt="Large Files tab"> | <img src="docs/images/settings.png" alt="Settings tab"> |
+| <img src="docs/images/clean.png" alt="Clean tab"> | <img src="docs/images/files.png" alt="Large Files tab"> | <img src="docs/images/preferences.png" alt="Preferences tab"> |
 
 1. Wisp **scans** when it opens. Nothing is deleted during a scan.
 2. Review the list. Click a row to see exactly which folders are inside; click the shield on any folder to
@@ -103,6 +106,43 @@ moved to the Trash (recoverable with *Put Back*); app data is shown but never of
 </p>
 
 > The screenshots use sample data.
+
+## Apps and uninstaller
+
+The **Apps** tab shows what is installed, how it got there, how much space it uses, when it was last used, and every
+file that belongs to it, with the reason for each match. Scanning only reads.
+
+| Match | Evidence |
+|---|---|
+| Certain | Named after the app's bundle ID, or a background item that starts a program inside the app |
+| Strong | A shared group the app is signed to use, an installer receipt, or a Homebrew recipe naming the app |
+| Possible | Only the name matches |
+
+<p align="center"><img src="docs/images/apps.png" width="720" alt="Apps tab showing one app with its files and the reason for each match"></p>
+
+**Uninstall** starts with the warnings: an app that has its own uninstaller or a system extension, a browser profile or
+database about to be removed, a step that needs your password. Then you see exactly what goes and what stays.
+
+- **Keep my data** (the default) removes the app and its caches. **Remove everything** adds settings and data.
+- Removed files go to the Trash and can be put back from the **History** tab until you empty it.
+- Shared files and anything on your never-touch list stay.
+- Wisp never asks for your password. Where one is needed, you get the Finder step or the exact command.
+- Afterwards it checks what is really gone and lists anything left.
+
+<p align="center"><img src="docs/images/uninstall.png" width="720" alt="Uninstall screen with warnings and the list of what will be removed"></p>
+
+Homebrew recipes are read from the data Homebrew already keeps on your Mac, so nothing is downloaded. An app with no
+usage record shows as unknown, never as unused.
+
+## Menu bar and updates
+
+The **menu bar icon** shows free disk space and offers **Quick Clean**: caches and old logs only, previewed first and run
+only after you agree. Closing the window can leave Wisp there; both are switches in **Preferences**.
+
+**Updates:** Wisp asks once whether to check daily. The check is a request to GitHub for the latest release and sends
+nothing about you. *Update now* then installs it and offers a restart. Copies installed with Homebrew are upgraded
+through Homebrew (Wisp copies the command); downloaded copies are installed only if the download carries the project's
+signature. Version 0.2.0 is the first with updates, so copies of 0.1.0 need one manual update.
 
 ## What it cleans
 
@@ -144,13 +184,17 @@ wisp                    # interactive: shows sizes, asks before each category
 wisp --yes              # no prompts: safe defaults only
 wisp --only browsers,pkgcaches,xcode   # clean just these categories
 wisp --insights         # list large files and big folders worth a look
+wisp apps               # installed apps: source, size, last use
+wisp apps info Slack    # every file that belongs to one app, and why
+wisp apps uninstall Slack --dry-run   # warnings and the plan, nothing changed
+wisp apps restore <id>  # put an uninstall back (ids: wisp apps history)
 wisp --self-test        # prove the safety guards work on this Mac
 wisp --help             # every option
 ```
 
 ## Configuration
 
-Plain text files in `~/.config/wisp/` (the Settings tab edits these for you):
+Plain text files in `~/.config/wisp/` (Preferences > Cleaning edits these for you):
 
 | File | Purpose |
 |---|---|
@@ -169,7 +213,7 @@ cd wisp
 scripts/build.sh        # → dist/Wisp.app, dist/Wisp.dmg, dist/Wisp.dmg.sha256
 ```
 
-Run the tests with `engine/wisp.sh --self-test` and `tests/e2e.sh`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Run the tests with `engine/wisp.sh --self-test`, `tests/e2e.sh` and `tests/apps.sh`. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## FAQ
 
@@ -200,9 +244,10 @@ previews: usable and tested, but still evolving. The plan is public, tracked in
 
 | Version | Focus |
 |---|---|
-| **0.1.0** (current) | First public preview: app, engine, safety checks, DMG download, Homebrew tap |
-| **0.2.0** | More categories (JetBrains IDE caches without Local History, Android SDK and emulator caches, Flutter/Dart pub cache, Conda packages) and test reports from Intel Macs and macOS 11 to 14 |
-| **0.3.0** | Scheduled, unattended cleans with a notification, and a clearer per-run report |
+| **0.1.0** | First public preview: app, engine, safety checks, DMG download, Homebrew tap |
+| **0.2.0** (current) | Apps view, uninstaller with undo, menu bar Quick Clean, Preferences and signed in-app updates |
+| **0.3.0** | Leftovers of removed apps, installer packages, background services, system extensions and vendor uninstallers |
+| **0.4.0** | Developer tool uninstalls and suggestions, more cleaning categories, scheduled cleans |
 | **1.0.0** | Notarised app, stable safety rules, submission to official Homebrew |
 
 Have an idea? [Start a discussion](https://github.com/karanzykx/wisp/discussions) or open a
@@ -220,6 +265,11 @@ Suggestions, bug reports and pull requests are welcome from everyone.
 has write access. That is deliberate: Wisp deletes files, so every change to what can be removed gets a careful review.
 Details, including how to add a category safely, are in [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: see
 [SECURITY.md](SECURITY.md).
+
+## Support
+
+Wisp is free. A star helps other people find it, and if it saved you some time you can
+[buy me a coffee](https://buymeacoffee.com/zykx).
 
 ## License
 
