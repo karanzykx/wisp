@@ -20,6 +20,12 @@ Nothing yet.
 **Apps, uninstaller, menu bar and updates.** Wisp 0.1.0 has no updater, so copies of 0.1.0 need one manual update
 (download the new DMG, or `brew upgrade --cask wisp`). From 0.2.0 on, updates can be installed from inside the app.
 
+### Fixed
+- **Empty the Trash** showed "n/a" and could not empty the Trash from the app. Without Full Disk Access it now shows about
+  how many items it holds, and says that their size is hidden by macOS. Emptying asks Finder, which macOS allows once
+  under Privacy & Security > Automation; if that is refused, Wisp says so and links to the setting instead of
+  reporting success. The app's Info.plist now carries the reason macOS shows in that prompt.
+
 ### Added
 - **Apps view** (read-only): a new tab and the `wisp apps` command list installed apps with their install source,
   size, last use and matched files. Every match is marked Certain, Strong or Possible with its reason, shared files are

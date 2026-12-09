@@ -392,7 +392,7 @@ prune_old() {   # prune_old <root> <days> <size_kb>: regular files only
 run_cmd() {   # run_cmd <cmd> [args…]
   if $DRY_RUN; then note "[dry-run] would run: $*"; return 0; fi
   note "running: $*"
-  "$@" >>"$LOG_FILE" 2>&1 || warn "'$1' reported a problem (details in log)"
+  "$@" >>"$LOG_FILE" 2>&1 || { warn "'$1' reported a problem (details in log)"; return 1; }
 }
 
 want() { case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
@@ -987,6 +987,19 @@ fi
 step "Trash"
 cat_begin trash "Empty the Trash" permanent trash \
   "Permanent: items in the Trash cannot be recovered afterwards. Off by default."
+
+# Emptying goes through Finder, which is the only way that works without Full Disk Access.
+# Finder asks once for permission to be controlled; if that is refused, say how to allow it.
+empty_trash() {   # empty_trash <kb freed if it works>
+  if run_cmd osascript -e 'tell application "Finder" to empty trash'; then
+    emit CATDONE "$CAT_ID" "$1"
+  elif tail -n 5 "$LOG_FILE" 2>/dev/null | grep -q -e '-1743' -e 'Not authori'; then
+    emit FAIL "$CAT_ID" "macOS did not let Wisp control Finder, so the Trash was not emptied. Allow it in System Settings > Privacy & Security > Automation."
+  else
+    emit FAIL "$CAT_ID" "Finder could not empty the Trash. Try Empty Trash in Finder."
+  fi
+}
+
 if trash_items=$(ls -A "$HOME/.Trash" 2>/dev/null); then
   if [[ -z "$trash_items" ]]; then
     note "Trash is empty"
@@ -994,15 +1007,25 @@ if trash_items=$(ls -A "$HOME/.Trash" 2>/dev/null); then
     tkb=$(size_kb "$HOME/.Trash")
     info "$(printf '%10s' "$(human "$tkb")")  $(printf '%s\n' "$trash_items" | wc -l | tr -d ' ') items in Trash"
     emit_cat "$tkb" n
-    if confirm "Empty the Trash? (permanent, default is No)" n; then
-      run_cmd osascript -e 'tell application "Finder" to empty trash'; emit CATDONE "$CAT_ID" "$tkb"
-    fi
+    if confirm "Empty the Trash? (permanent, default is No)" n; then empty_trash "$tkb"; fi
   fi
 else
-  note "Cannot measure the Trash (this terminal lacks Full Disk Access)."
-  emit_cat -1 n
-  if confirm "Ask Finder to empty the Trash anyway? (permanent, default is No)" n; then
-    run_cmd osascript -e 'tell application "Finder" to empty trash'; emit CATDONE "$CAT_ID" 0
+  # macOS hides what is inside the Trash from apps without Full Disk Access, but the folder's own
+  # size is readable: on APFS it is 64 bytes plus 32 per entry, which is enough to count items.
+  tsize=$(stat -f %z "$HOME/.Trash" 2>/dev/null || echo 0)
+  tcount=-1
+  if (( tsize >= 64 && (tsize - 64) % 32 == 0 )); then tcount=$(( (tsize - 64) / 32 )); fi
+  if (( tcount == 0 || tcount == 1 )); then            # one entry is only Finder's .DS_Store
+    note "Trash looks empty"
+  else
+    if (( tcount > 1 )); then
+      CAT_DESC="About $(( tcount - 1 )) items. Their size is hidden from apps without Full Disk Access (Preferences > General). Permanent: they cannot be recovered. Off by default."
+      note "About $(( tcount - 1 )) items in the Trash; the size needs Full Disk Access."
+    else
+      note "Cannot measure the Trash (this app lacks Full Disk Access)."
+    fi
+    emit_cat -1 n
+    if confirm "Ask Finder to empty the Trash anyway? (permanent, default is No)" n; then empty_trash 0; fi
   fi
 fi
 

@@ -6,7 +6,7 @@ import AppKit
 enum Fmt {
     /// kb < 0 means "size not measured" (the category runs a command instead of deleting listed files).
     static func size(_ kb: Double) -> String {
-        if kb < 0 { return "n/a" }
+        if kb < 0 { return "Unknown" }
         if kb >= 1_048_576 { return String(format: "%.2f GB", kb / 1_048_576) }
         if kb >= 1024 { return String(format: "%.0f MB", kb / 1024) }
         return String(format: "%.0f KB", kb)

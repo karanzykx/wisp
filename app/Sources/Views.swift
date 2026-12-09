@@ -226,6 +226,29 @@ struct CleanView: View {
                 .padding(.horizontal, 30)
             }
 
+            if e.phase == .done && !e.notices.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(e.notices, id: \.self) { notice in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(Theme.warn)
+                            Text(notice).font(.system(size: 11, design: .rounded)).foregroundColor(.white.opacity(0.85))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    if e.notices.contains(where: { $0.contains("Automation") }) {
+                        Button("Open Automation settings") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }.buttonStyle(SoftButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.warn.opacity(0.08)))
+                .padding(.horizontal, 30)
+            }
+
             if e.phase == .ready && !e.categories.isEmpty {
                 HStack {
                     Text("\(e.categories.count) categories found")

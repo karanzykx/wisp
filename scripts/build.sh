@@ -79,6 +79,7 @@ cat >"$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSAppleEventsUsageDescription</key><string>Wisp asks Finder to empty the Trash only when you choose Empty the Trash and confirm.</string>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Wisp contributors. MIT License.</string>
 </dict>
 </plist>

@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENGINE="$ROOT/engine/wisp.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/wisp-e2e.XXXXXX")"
 T="$(cd "$T" && pwd -P)"                      # resolve /var → /private/var so lsof paths match
-trap 'rm -rf "$T"; [[ -n "${HOLD_PID:-}" ]] && kill "$HOLD_PID" 2>/dev/null; true' EXIT
+trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"; [[ -n "${HOLD_PID:-}" ]] && kill "$HOLD_PID" 2>/dev/null; true' EXIT
 
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); printf '  ✓ %s\n' "$*"; }
@@ -30,7 +30,7 @@ count_files() { find "$T" -type f -not -path "$T/Library/Logs/Wisp/*" -not -path
 cats() { grep -E '^@@CAT' | cut -f2 | sort | tr '\n' ' '; }
 
 fixture() {
-  rm -rf "${T:?}"/* "$T"/.config "$T"/.ssh "$T"/.pub-cache "$T"/.conda
+  chmod -R u+rwx "$T/.Trash" 2>/dev/null; rm -rf "${T:?}"/* "$T"/.config "$T"/.ssh "$T"/.pub-cache "$T"/.conda
   mkdir -p "$T/tmp"
   # caches
   blob "$T/Library/Caches/appA/blob" 2048
@@ -217,6 +217,43 @@ expect "miniforge3 conda-meta kept"                    exists "miniforge3/conda-
 expect "other category (appcaches) untouched"          exists "Library/Caches/appA/blob"
 
 # ─────────────────────────────────────────────────────────────────────────────
+group "12. Trash: unknown size, a clear failure and a real empty (Finder is a stand-in)"
+fixture
+mkdir -p "$T/bin"
+# A fake Finder front end: it records the call, and fails when asked to.
+cat >"$T/bin/osascript" <<SH
+#!/bin/bash
+echo "\$*" >>"$T/osascript.log"
+if [[ -e "$T/osascript-denied" ]]; then echo "Not authorized to send Apple events to Finder. (-1743)" >&2; exit 1; fi
+exit 0
+SH
+chmod +x "$T/bin/osascript"
+rm -f "$T/osascript.log" "$T/osascript-denied"
+wispf() { env HOME="$T" TMPDIR="$T/tmp" WISP_SKIP_TOOLS=1 PATH="$T/bin:$PATH" /bin/bash "$ENGINE" "$@" 2>&1; }
+
+mkdir -p "$T/.Trash"; for i in 1 2 3 4 5; do echo x >"$T/.Trash/f$i"; done
+out="$(wispf --dry-run --yes --app --no-report --only trash)"
+catkb() { awk -F'\t' '$1=="@@CAT" && $2=="trash"{print $5}' <<<"$1"; }
+expect "a readable Trash is listed with its size"      bash -c '[[ "$1" -gt 0 ]]' _ "$(catkb "$out")"
+expect "a dry run never calls Finder"                  test ! -e "$T/osascript.log"
+
+chmod 000 "$T/.Trash"      # what macOS does to apps without Full Disk Access: listing fails, the folder itself can be read
+out="$(wispf --dry-run --yes --app --no-report --only trash)"
+chmod 755 "$T/.Trash"
+expect "an unreadable Trash still shows up"            bash -c 'grep -q "^@@CAT.trash" <<<"$1"' _ "$out"
+expect "its size is unknown, not made up"              bash -c '[[ "$1" == "-1" ]]' _ "$(catkb "$out")"
+expect "and it says about how many items"              bash -c 'grep -q "About [0-9]* items" <<<"$1"' _ "$out"
+
+: >"$T/osascript-denied"
+out="$(wispf --yes --app --no-report --only trash)"
+expect "a refused Finder is reported as a failure"     bash -c 'grep -q "^@@FAIL.trash.*Automation" <<<"$1"' _ "$out"
+expect "and the category is not marked as done"        bash -c '! grep -q "^@@CATDONE.trash" <<<"$1"' _ "$out"
+rm -f "$T/osascript-denied" "$T/osascript.log"
+out="$(wispf --yes --app --no-report --only trash)"
+expect "when Finder agrees, it is asked to empty"      grep -q "empty trash" "$T/osascript.log"
+expect "and the category is marked as done"            bash -c 'grep -q "^@@CATDONE.trash" <<<"$1"' _ "$out"
+expect "nothing is emptied unless trash is requested"  bash -c 'rm -f "$1/osascript.log"; env HOME="$2" TMPDIR="$2/tmp" WISP_SKIP_TOOLS=1 PATH="$2/bin:$PATH" /bin/bash "$3" --yes --app --no-report --only logs >/dev/null 2>&1; [[ ! -e "$1/osascript.log" ]]' _ "$T" "$T" "$ENGINE"
+
 group "11. Built-in self-test passes"
 fixture
 expect "engine --self-test exits 0"                    bash -c 'env HOME="$1" TMPDIR="$1/tmp" /bin/bash "$2" --self-test >/dev/null 2>&1' _ "$T" "$ENGINE"

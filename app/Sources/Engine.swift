@@ -24,6 +24,7 @@ final class Engine: ObservableObject {
     @Published var errorText = ""
     @Published var disk = DiskInfo()
     @Published var toast: String?
+    @Published var notices: [String] = []       // things a clean could not do, shown until the next scan
 
     // History
     @Published var history: [RunRecord] = []
@@ -78,7 +79,7 @@ final class Engine: ObservableObject {
 
     func scan() {
         guard procs["main"] == nil else { return }
-        phase = .scanning; categories = []; busyApps = []; progress = 0
+        phase = .scanning; categories = []; busyApps = []; notices = []; progress = 0
         status = "Looking for junk…"; result = nil; errorCode = nil; freedKB = 0
         refreshDisk()
         let started = runScript(tag: "main", ["--dry-run", "--yes", "--app", "--no-report"] + rules,
@@ -200,6 +201,10 @@ final class Engine: ObservableObject {
         case "CATDONE":
             guard phase == .cleaning, p.count >= 3, let i = categories.firstIndex(where: { $0.id == p[1] }) else { return }
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { categories[i].state = .done(Double(p[2]) ?? 0) }
+        case "FAIL":
+            guard p.count > 2 else { return }
+            notices.append(p[2])
+            showToast(p[2])
         case "RESULT": result = p
         case "ERROR": errorCode = p.count > 1 ? p[1] : "unknown"
         default: break
