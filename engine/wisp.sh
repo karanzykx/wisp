@@ -345,13 +345,13 @@ snapshot_activity() {
 
 in_use() { [[ -s "$LSOF_SNAP" ]] && grep -qF "n${1%/}/" "$LSOF_SNAP"; }
 
-bundle_running() { [[ -n "$RUNNING_IDS" ]] && printf '%s\n' "$RUNNING_IDS" | grep -qixF "$1"; }
+bundle_running() { [[ -n "$RUNNING_IDS" ]] && grep -qixF "$1" <<<"$RUNNING_IDS"; }
 
 # Does a cache folder name belong to a running app (by bundle id or app name)?
 app_running() {
   local b="$1" id
   bundle_running "$b" && return 0
-  [[ -n "$RUNNING_NAMES" ]] && printf '%s\n' "$RUNNING_NAMES" | grep -qixF "$b" && return 0
+  [[ -n "$RUNNING_NAMES" ]] && grep -qixF "$b" <<<"$RUNNING_NAMES" && return 0
   while IFS= read -r id; do                      # com.foo.app.ShipIt → com.foo.app
     [[ -n "$id" && "$b" == "$id".* ]] && return 0
   done <<<"$RUNNING_IDS"
@@ -993,7 +993,7 @@ cat_begin trash "Empty the Trash" permanent trash \
 empty_trash() {   # empty_trash <kb freed if it works>
   if run_cmd osascript -e 'tell application "Finder" to empty trash'; then
     emit CATDONE "$CAT_ID" "$1"
-  elif tail -n 5 "$LOG_FILE" 2>/dev/null | grep -q -e '-1743' -e 'Not authori'; then
+  elif grep -q -e '-1743' -e 'Not authori' <<<"$(tail -n 5 "$LOG_FILE" 2>/dev/null)"; then
     emit FAIL "$CAT_ID" "macOS did not let Wisp control Finder, so the Trash was not emptied. Allow it in System Settings > Privacy & Security > Automation."
   else
     emit FAIL "$CAT_ID" "Finder could not empty the Trash. Try Empty Trash in Finder."
