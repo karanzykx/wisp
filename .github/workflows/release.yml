@@ -32,9 +32,23 @@ jobs:
         run: |
           /bin/bash engine/wisp.sh --self-test
           /bin/bash tests/e2e.sh
+          /bin/bash tests/apps.sh
+          /bin/bash tests/update.sh
 
       - name: Build
         run: scripts/build.sh
+
+      - name: Sign the download for in-app updates
+        env:
+          WISP_UPDATE_KEY: ${{ secrets.WISP_UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ ! -f update/public-key.txt ]; then
+            echo "No update key set up: installed copies will link to this download instead of installing it."
+            exit 0
+          fi
+          [ -n "$WISP_UPDATE_KEY" ] || { echo "update/public-key.txt exists but the WISP_UPDATE_KEY secret is missing" >&2; exit 1; }
+          swift scripts/update_key.swift sign dist/Wisp.dmg >dist/Wisp.dmg.sig
 
       - name: Release notes from CHANGELOG.md
         run: |
@@ -67,8 +81,10 @@ jobs:
         run: |
           title="Wisp $VERSION"
           case "$VERSION" in 0.*) title="$title (preview)" ;; esac
+          assets=(dist/Wisp.dmg dist/Wisp.dmg.sha256)
+          [ ! -f dist/Wisp.dmg.sig ] || assets+=(dist/Wisp.dmg.sig)
           gh release create "$GITHUB_REF_NAME" \
-            dist/Wisp.dmg dist/Wisp.dmg.sha256 \
+            "${assets[@]}" \
             --title "$title" \
             --notes-file notes.md \
             --verify-tag

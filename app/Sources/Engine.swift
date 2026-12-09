@@ -8,8 +8,7 @@ struct DiskInfo: Equatable {
 }
 
 /// Runs the bundled wisp.sh engine and turns its "@@" protocol lines into state.
-/// The app never deletes anything itself: every removal happens inside the script,
-/// behind the script's own allowlist guard.
+/// For cleaning, every removal happens inside the script, behind its own allowlist guard.
 final class Engine: ObservableObject {
     static let shared = Engine()
     enum Phase { case scanning, ready, cleaning, done, failed }
@@ -25,6 +24,7 @@ final class Engine: ObservableObject {
     @Published var errorText = ""
     @Published var disk = DiskInfo()
     @Published var toast: String?
+    @Published var notices: [String] = []       // things a clean could not do, shown until the next scan
 
     // History
     @Published var history: [RunRecord] = []
@@ -79,7 +79,7 @@ final class Engine: ObservableObject {
 
     func scan() {
         guard procs["main"] == nil else { return }
-        phase = .scanning; categories = []; busyApps = []; progress = 0
+        phase = .scanning; categories = []; busyApps = []; notices = []; progress = 0
         status = "Looking for junk…"; result = nil; errorCode = nil; freedKB = 0
         refreshDisk()
         let started = runScript(tag: "main", ["--dry-run", "--yes", "--app", "--no-report"] + rules,
@@ -98,6 +98,49 @@ final class Engine: ObservableObject {
                                 onEvent: { [weak self] in self?.handle($0) },
                                 onExit: { [weak self] code in self?.finishClean(code) })
         if !started { fail("The cleaning script could not be started.") }
+    }
+
+    // MARK: Quick Clean (menu bar)
+
+    static let quickCategories = "browsers,appcaches,electron,logs,pkgcaches,toolcaches"
+
+    /// A dry run of the safe categories. Calls back with what it found, and false if it could not run.
+    func quickPreview(_ done: @escaping ([(id: String, title: String, kb: Double)], Bool) -> Void) -> Bool {
+        guard phase != .cleaning else { return false }
+        var found: [(id: String, title: String, kb: Double)] = []
+        var finished = false
+        return runScript(tag: "quick", ["--dry-run", "--yes", "--app", "--no-report", "--only", Engine.quickCategories] + rules,
+                         onEvent: { p in
+                             if p.first == "CAT", p.count >= 5 { found.append((p[1], p[2], Double(p[4]) ?? 0)) }
+                             if p.first == "RESULT" { finished = true }
+                         },
+                         onExit: { _ in done(found, finished) })
+    }
+
+    /// Cleans exactly what the preview listed. Calls back with the space freed, or nil.
+    func quickRun(_ found: [(id: String, title: String, kb: Double)], _ done: @escaping (Double?) -> Void) -> Bool {
+        guard phase != .cleaning, !Engine.isSnapshotRun, !found.isEmpty else { return false }
+        var freed: Double?
+        let ids = found.map { $0.id }.joined(separator: ",")
+        return runScript(tag: "quick", ["--yes", "--app", "--no-report", "--only", ids] + rules,
+                         onEvent: { p in
+                             if p.first == "RESULT", p.count >= 5, let kb = Double(p[2]),
+                                let before = Double(p[3]), let after = Double(p[4]) { freed = max(kb, after - before) }
+                         },
+                         onExit: { [weak self] _ in
+                             if let self = self, let kb = freed {
+                                 self.record(RunRecord(date: Date(), freedKB: kb, categories: found.map { $0.title }))
+                                 if self.phase == .ready || self.phase == .done { self.scan() }
+                             }
+                             done(freed)
+                         })
+    }
+
+    private func record(_ run: RunRecord) {
+        history.insert(run, at: 0)
+        if history.count > 200 { history = Array(history.prefix(200)) }
+        if let data = try? JSONEncoder().encode(history) { UserDefaults.standard.set(data, forKey: "history") }
+        refreshDisk()
     }
 
     func riskyCategoriesSelected() -> [Category] {
@@ -158,6 +201,10 @@ final class Engine: ObservableObject {
         case "CATDONE":
             guard phase == .cleaning, p.count >= 3, let i = categories.firstIndex(where: { $0.id == p[1] }) else { return }
             withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { categories[i].state = .done(Double(p[2]) ?? 0) }
+        case "FAIL":
+            guard p.count > 2 else { return }
+            notices.append(p[2])
+            showToast(p[2])
         case "RESULT": result = p
         case "ERROR": errorCode = p.count > 1 ? p[1] : "unknown"
         default: break
@@ -184,10 +231,7 @@ final class Engine: ObservableObject {
         }
         freedKB = max(kb, after - before)    // brew / docker / pnpm savings only show up as free space
         let names = categories.filter { $0.selected }.map { $0.title }
-        history.insert(RunRecord(date: Date(), freedKB: freedKB, categories: names), at: 0)
-        if history.count > 200 { history = Array(history.prefix(200)) }
-        if let data = try? JSONEncoder().encode(history) { UserDefaults.standard.set(data, forKey: "history") }
-        refreshDisk()
+        record(RunRecord(date: Date(), freedKB: freedKB, categories: names))
         withAnimation(.easeOut(duration: 0.4)) { progress = 1 }
         withAnimation(.spring(response: 0.5, dampingFraction: 0.65)) { phase = .done }
     }
@@ -439,7 +483,7 @@ final class Engine: ObservableObject {
         ]
         keepEntries = ["~/Library/Caches/com.spotify.client", "Obsidian"]
         rootEntries = ["~/Work/clients"]
-        scriptVersion = "0.1.0"
+        scriptVersion = "0.2.0"
 
         phase = cleaning ? .cleaning : (done ? .done : .ready)
         readySince = Date.distantPast

@@ -42,6 +42,31 @@ rule (`dep_ok`): it is named `node_modules`, `vendor` or `target`; it sits direc
 is inside your home but outside `Library` and dot-folders; it is not a symlink; and its project has had no changes for
 90+ days (configurable). Only the dependency folder is removed, never the project.
 
+## The Apps view and the uninstaller
+
+**Scanning only reads.** `core/` has no call that writes, moves or deletes, and the only program it runs is `pkgutil`, to
+ask about installer receipts. Matched paths are filtered first: keychains, iCloud and cloud-drive folders, your personal
+folders, shared parent folders and everything on your never-touch list are never listed as belonging to an app.
+
+**Removal lives in one folder, `remove/`, and follows these rules:**
+
+1. Files go to the Trash and are written down, so they can be put back. There is no permanent delete in that code. The one
+   exception is outside it: for a Homebrew app, `brew uninstall` removes the app itself, and Wisp says so first.
+2. Nothing belonging to an app is touched while the app is still installed or running. If a step fails, the rest waits.
+3. Every path is checked again at the moment it is moved. Links, and folders reached through a link, are refused.
+4. Shared files stay. Settings and data stay unless you choose *Remove everything*.
+5. It never asks for a password. Protected items are listed with the command for you to run.
+
+`tests/apps.sh` checks these on a throwaway system with a fake Trash and a fake Homebrew. Emptying the Trash, including
+with Wisp's own cleaner, ends the chance to put things back.
+
+## Updates
+
+An update is installed only if the download is signed with the project's key (Ed25519), contains Wisp with the announced,
+newer version, and has an intact code signature. The swap is atomic, so a failed update leaves your copy as it was.
+Downloads come only from this repository's releases over HTTPS. Copies installed with Homebrew are upgraded by Homebrew,
+which checks its own pinned checksum; Wisp only copies the command. `tests/update.sh` checks each refusal.
+
 ## Other protections
 
 - **Running apps are skipped.** Before cleaning, Wisp records every file open by your processes (`lsof`) and every running
@@ -56,7 +81,7 @@ is inside your home but outside `Library` and dot-folders; it is not a symlink; 
   looks in `~/Downloads` for old `.dmg`/`.pkg` installers and moves them to the Trash only if you say yes.
 - **Limits.** Items that cannot be undone (the Trash) or that cost time to rebuild (dependency folders, Gradle and
   Cargo stores) are off by default and ask for confirmation in the app.
-- **The app never deletes anything itself.** `Wisp.app` only runs the bundled engine, first as a preview, then for
+- **Cleaning goes through the engine.** For caches, `Wisp.app` only runs the bundled engine, first as a preview, then for
   exactly the categories you ticked.
 
 ## Verify it yourself

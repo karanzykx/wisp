@@ -94,14 +94,43 @@ and names of running apps (`lsappinfo`). A candidate is skipped when something i
 belongs to a running app (for example `com.microsoft.VSCode` or `Slack`). Cache folder names that are not app names are
 only counted, not shown.
 
+## The Apps scanner
+
+`core/` is shared by the app and the `wisp apps` command.
+
+1. **Discovery** reads `Info.plist`, the code signature and the helpers inside each app in `/Applications` and
+   `~/Applications`.
+2. **Source** is decided from the App Store receipt, Homebrew's Caskroom, installer receipts and the app's location.
+3. **Matching** collects candidates from exact bundle IDs, launch items, signed app groups, receipts, Homebrew
+   recipes and, last, the app's name. `PathRules` filters every candidate.
+4. **Measuring** sizes files without following links and reads the last-used date from Spotlight. If an app's own files
+   changed long after that date, or there is no date, the change date is shown as a hint.
+
+Recipes come from the local Homebrew cache. Its package file format is internal to Homebrew and may change; the public
+cask list format is read too, and without either the scan still works with fewer matches.
+
+## An uninstall, step by step
+
+1. `Planner` decides the route (Trash, Homebrew, Finder, Terminal or not possible), sorts each file into remove, optional,
+   stays or needs a password, and collects the warnings.
+2. `Executor` removes the app by that route. For a Finder or Terminal route it waits until the app is really gone.
+3. Ticked files move to the Trash. Each move is written to `~/Library/Application Support/Wisp/Uninstalls/`.
+4. The result is checked and anything left is reported, with commands where a password is needed.
+
 ## Repository layout
 
 ```
 engine/wisp.sh        the cleaner: CLI, guard, categories, --self-test
 app/Sources/          SwiftUI app (Engine.swift talks to the script, Views.swift is the UI)
+core/Sources/         the read-only Apps scanner
+remove/Sources/       the uninstaller: planning, warnings, Trash and undo
+update/Sources/       the updater: release check, signature and install
+cli/main.swift        the `wisp apps` command
 scripts/build.sh      builds dist/Wisp.app and dist/Wisp.dmg (universal, signed ad hoc)
 scripts/make_icon.swift   draws the app icon
+scripts/update_key.swift, setup-updates.sh   update signing
 tests/e2e.sh          end-to-end tests against a throwaway HOME
+tests/apps.sh         scanner and uninstaller tests against a throwaway system
 docs/                 this documentation and the README images
 .github/workflows/    CI and the tag-triggered release
 ```
@@ -113,5 +142,7 @@ These environment variables exist for tests and screenshots only.
 | Variable | Effect |
 |---|---|
 | `WISP_SKIP_TOOLS=1` | Engine ignores `brew`, `docker`, `pnpm` and `mdfind` |
+| `WISP_PANE`, `WISP_UPDATE_DEMO=ask\|available\|ready` | Preferences page, and sample update states with `WISP_DEMO` |
+| `WISP_SHEET=review\|done` | With `WISP_DEMO`, opens the sample uninstall screen; nothing can be removed |
 | `WISP_DEMO=ready\|cleaning\|done` | App shows built-in sample data and never runs the engine |
 | `WISP_SNAPSHOT=/path.png` | App saves a 2x image of its window and quits; the Clean button is disabled |

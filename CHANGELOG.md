@@ -15,6 +15,32 @@ cutting a release.
 
 Nothing yet.
 
+## [0.2.0] - 2026-12-10
+
+**Apps, uninstaller, menu bar and updates.** Wisp 0.1.0 has no updater, so copies of 0.1.0 need one manual update
+(download the new DMG, or `brew upgrade --cask wisp`). From 0.2.0 on, updates can be installed from inside the app.
+
+### Fixed
+- **Empty the Trash** showed "n/a" and could not empty the Trash from the app. Without Full Disk Access it now shows about
+  how many items it holds, and says that their size is hidden by macOS. Emptying asks Finder, which macOS allows once
+  under Privacy & Security > Automation; if that is refused, Wisp says so and links to the setting instead of
+  reporting success. The app's Info.plist now carries the reason macOS shows in that prompt.
+
+### Added
+- **Apps view** (read-only): a new tab and the `wisp apps` command list installed apps with their install source,
+  size, last use and matched files. Every match is marked Certain, Strong or Possible with its reason, shared files are
+  flagged, and bundled uninstallers and system extensions are pointed out. Scanning changes nothing.
+- **Uninstaller**: warnings first, then a reviewable list. Keeps your data unless you ask, moves files to the Trash and
+  can put them back, hands Finder or password steps to you, and reports anything left behind. Also available as
+  `wisp apps uninstall`, with `--dry-run`.
+- **Menu bar icon** with free disk space and a previewed Quick Clean of safe categories.
+- **In-app updates**: an optional daily check and a restart prompt. Downloads are installed only when signed with the
+  project's key; Homebrew copies get the upgrade command instead.
+
+### Changed
+- Settings is now **Preferences**, with General, Cleaning, Updates and About pages.
+- Roadmap: the uninstaller is planned for 0.2.0 to 0.4.0. More cleaning categories and scheduled cleans move later.
+
 ## [0.1.0] - 2026-11-18
 
 **First public preview.** The cleaner, the app and the safety checks are complete enough to use daily; the next versions add
@@ -48,5 +74,6 @@ more categories and automation (see the roadmap).
 - Automated tests run on macOS 15 (Apple Silicon). Intel Macs and macOS 11 to 14 are supported by the build but not
   covered by CI.
 
-[Unreleased]: https://github.com/karanzykx/wisp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/karanzykx/wisp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/karanzykx/wisp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/karanzykx/wisp/releases/tag/v0.1.0
