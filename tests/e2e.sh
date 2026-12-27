@@ -140,6 +140,11 @@ blob "$T/Library/Caches/busyapp/blob" 2048
 tail -f "$T/Library/Caches/busyapp/blob" >/dev/null 2>&1 &     # keeps the file open
 HOLD_PID=$!
 sleep 1
+out="$(wisp --dry-run --yes --app --no-report --only appcaches)"
+line="$(awk -F'\t' '$1=="@@HELD" && $4 ~ /busyapp$/' <<<"$out")"
+expect "the app is told which cache is held, and by whom" bash -c '[[ "$(cut -f6 <<<"$1")" == *"$2"* ]]' _ "$line" "$HOLD_PID"
+expect "with its size and category"                    bash -c '[[ "$(cut -f2 <<<"$1")" == appcaches && "$(cut -f3 <<<"$1")" -ge 2048 ]]' _ "$line"
+expect "a held cache is not counted as cleanable"      bash -c '! grep -q "^@@ITEM.*busyapp" <<<"$1"' _ "$out"
 wisp --yes --app --no-report --only appcaches >/dev/null
 expect "cache with an open file kept"                  exists "Library/Caches/busyapp/blob"
 expect "idle cache next to it removed"                 gone "Library/Caches/appA"

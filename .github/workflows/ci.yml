@@ -39,6 +39,8 @@ jobs:
         run: /bin/bash tests/apps.sh
       - name: Updater tests
         run: /bin/bash tests/update.sh
+      - name: App decision tests
+        run: /bin/bash tests/app.sh
 
   build:
     name: Build app and DMG

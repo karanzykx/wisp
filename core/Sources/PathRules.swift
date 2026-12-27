@@ -46,7 +46,8 @@ struct PathRules {
             && !path.contains("/./") && !path.contains("\n")
     }
 
-    func allows(_ path: String) -> Bool {
+    /// - Parameter place: where the item is right now, when that is not `path` (it is in the Trash).
+    func allows(_ path: String, at place: String? = nil) -> Bool {
         guard PathRules.isNormal(path), !isKept(path) else { return false }
         let userLibrary = env.home + "/Library/"
         let systemLibrary = env.system("/Library/")
@@ -63,7 +64,7 @@ struct PathRules {
             let parts = String(path.dropFirst(env.home.count + 1)).split(separator: "/").map(String.init)
             guard let first = parts.first, first.hasPrefix("."), first.count > 1 else { return false }
             // A lone dot entry must be a folder: ~/.zshrc, ~/.gitconfig and ~/.npmrc are yours, not an app's.
-            if parts.count == 1 && !Discovery.isRealDirectory(path) { return false }
+            if parts.count == 1 && !Discovery.isRealDirectory(place ?? path) { return false }
             if PathRules.privateDotFolders.contains(first) { return first == ".config" && parts.count >= 2 }
             return true
         }

@@ -19,7 +19,7 @@ Your files, browser logins, passkeys and passwords are never touched.
 [Homebrew](#install) · [How it stays safe](docs/SAFETY.md) · [How it works](docs/HOW_IT_WORKS.md) ·
 [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
-> **Status: preview release (v0.2.0).** Wisp is tested and usable, but it is early: behaviour can still change between
+> **Status: preview release (v0.3.0).** Wisp is tested and usable, but it is early: behaviour can still change between
 > 0.x versions, and the app is not notarised by Apple. New versions are small and numbered; what is planned next is
 > in the [Roadmap](#roadmap). Ideas and bug reports are very welcome.
 
@@ -42,7 +42,7 @@ that refuses anything else.**
 - **You choose.** Untick anything. Risky categories are off by default and ask for confirmation.
 - **Protects your logins.** Browser profiles (cookies, saved passwords, passkeys, extensions) are refused outright.
   Only the web *cache* is cleaned, and only when the browser is closed.
-- **Leaves running apps alone.** Anything a process has open, and every app that is running, is skipped.
+- **Handles open apps.** Offers to close them, cleans, and opens them again. Nothing is deleted while an app is using it.
 - **Open source and testable.** The cleaner is one readable shell script with an end-to-end test suite
   and a built-in self-test you can run on your own Mac.
 
@@ -86,60 +86,74 @@ The Homebrew cask removes that quarantine flag for you after verifying the downl
 `brew install` needs no extra step. You can read exactly what it does in the
 [tap's cask file](https://github.com/karanzykx/homebrew-tap/blob/main/Casks/wisp.rb).
 
-## Using the app
+## Clean
 
-| Clean | Large Files | Preferences |
-|:--:|:--:|:--:|
-| <img src="docs/images/clean.png" alt="Clean tab"> | <img src="docs/images/files.png" alt="Large Files tab"> | <img src="docs/images/preferences.png" alt="Preferences tab"> |
+<p align="center"><img src="docs/images/clean.png" width="760" alt="The Clean page with one number and one button"></p>
 
-1. Wisp **scans** when it opens. Nothing is deleted during a scan.
-2. Review the list. Click a row to see exactly which folders are inside; click the shield on any folder to
-   **never clean it**.
-3. Press **Clean**. Rows show progress and what was freed. Every clean is added to **History**.
+Wisp scans when it opens. Press **Clean** and you are done. Nothing is deleted during the scan, and only files that your
+Mac and your apps make again by themselves are ticked. **Review** opens any group, down to the single folder; the shield
+next to a folder means *never clean this*.
 
-The **Large Files** tab lists files over 250 MB so you can decide what to do with them. Files in your own folders can be
-moved to the Trash (recoverable with *Put Back*); app data is shown but never offered for removal.
+**Open apps** often hold the biggest caches. If they do, Wisp offers to close them, cleans, and opens them again. Each app
+closes the normal way, so it can ask you to save first, and you can leave any of them out.
 
-<p align="center">
-  <img src="docs/images/cleaning.png" width="360" alt="Cleaning in progress">&nbsp;&nbsp;
-  <img src="docs/images/done.png" width="360" alt="Finished, showing the space freed">
-</p>
+<p align="center"><img src="docs/images/quit.png" width="760" alt="Wisp offering to close two open apps for a deeper clean"></p>
+
+The Trash is never emptied unless you tick it or press **Empty the Trash** afterwards.
+
+## Uninstall
+
+<p align="center"><img src="docs/images/apps.png" width="760" alt="The Apps page with an app selected and the Uninstall button"></p>
+
+Pick an app and press **Uninstall**, or drop an app on the window or the Dock icon. Wisp closes it, moves it and its hidden
+files to the Trash, and checks the result. Tick several apps to remove them together.
+
+- **You can put it back** from the result or from **History**, until you empty the Trash.
+- **Settings and data** go too, unless you tick *Keep its settings and data*. For browsers, password managers and database
+  or virtual machine apps they are kept unless you say otherwise.
+- **Protected apps** are moved by Finder, which may ask for your password in its own window. Wisp never sees it and never
+  runs anything as administrator.
+- **Private app folders** need Full Disk Access. macOS lets no other app move them, whatever password you type. Without it
+  Wisp says so first, removes the rest and keeps the folder on its list.
+- **Nothing is forgotten.** If macOS or another app holds on to a file, Wisp keeps it listed with the reason until you try
+  again, or tell it to leave the file.
+- **Files another app uses** stay, and so does anything on your never-touch list.
+- **Homebrew apps** are removed from Homebrew's records as well, so `brew list` stays right.
+- **Unused** lists apps you have not opened for three months. **Leftovers** finds what apps you removed earlier left behind.
+
+Every file is matched for a reason you can read under *Show the things that go*:
+
+| Match | Evidence | Removed |
+|---|---|---|
+| Certain | Named after the app's identifier, or starts a program inside the app | yes |
+| Strong | A group the app is signed to use, an installer receipt, or a Homebrew recipe naming the app | yes |
+| Possible | Only the name matches | only if you tick it |
+
+**Large Files** lists files over 250 MB so you can decide what to do with them, and shows which apps grew since a couple of
+days ago.
 
 > The screenshots use sample data.
 
-## Apps and uninstaller
+## Menu bar
 
-The **Apps** tab shows what is installed, how it got there, how much space it uses, when it was last used, and every
-file that belongs to it, with the reason for each match. Scanning only reads.
+<p align="center"><img src="docs/images/panel.png" width="336" alt="The menu bar panel with one ring for storage, memory and processor, a clean button, network speed and what changed"></p>
 
-| Match | Evidence |
-|---|---|
-| Certain | Named after the app's bundle ID, or a background item that starts a program inside the app |
-| Strong | A shared group the app is signed to use, an installer receipt, or a Homebrew recipe naming the app |
-| Possible | Only the name matches |
+Click the icon to see how your Mac is doing: one ring for storage, memory and processor, the network speed, the app using the
+most memory, and **where your space went** since a couple of days ago. **Clean** clears browser, app and log caches right
+there, without opening the window. The small ring in the menu bar fills up as your disk does.
 
-<p align="center"><img src="docs/images/apps.png" width="720" alt="Apps tab showing one app with its files and the reason for each match"></p>
+Readings are taken only while the panel is open. Both the icon and what happens when you close the window are switches in
+**Preferences**.
 
-**Uninstall** starts with the warnings: an app that has its own uninstaller or a system extension, a browser profile or
-database about to be removed, a step that needs your password. Then you see exactly what goes and what stays.
+## Privacy
 
-- **Keep my data** (the default) removes the app and its caches. **Remove everything** adds settings and data.
-- Removed files go to the Trash and can be put back from the **History** tab until you empty it.
-- Shared files and anything on your never-touch list stay.
-- Wisp never asks for your password. Where one is needed, you get the Finder step or the exact command.
-- Afterwards it checks what is really gone and lists anything left.
+Wisp asks before it uninstalls something or looks inside an app's private folder, and says exactly what it is about to do. If
+you give it Full Disk Access, it takes that as your answer and stops asking. **Preferences > Privacy** shows what Wisp may do
+and a list of everything it did. That list, the history and the disk space record stay on your Mac.
 
-<p align="center"><img src="docs/images/uninstall.png" width="720" alt="Uninstall screen with warnings and the list of what will be removed"></p>
+## Updates
 
-Homebrew recipes are read from the data Homebrew already keeps on your Mac, so nothing is downloaded. An app with no
-usage record shows as unknown, never as unused.
-
-## Menu bar and updates
-
-The **menu bar icon** shows free disk space and offers **Quick Clean**: caches and old logs only, previewed first and run
-only after you agree. Closing the window can leave Wisp there; both are switches in **Preferences**.
-
-**Updates:** Wisp asks once whether to check daily. The check is a request to GitHub for the latest release and sends
+Wisp asks once whether to check daily. The check is a request to GitHub for the latest release and sends
 nothing about you. *Update now* then installs it and offers a restart. Copies installed with Homebrew are upgraded
 through Homebrew (Wisp copies the command); downloaded copies are installed only if the download carries the project's
 signature. Version 0.2.0 is the first with updates, so copies of 0.1.0 need one manual update.
@@ -148,7 +162,7 @@ signature. Version 0.2.0 is the first with updates, so copies of 0.1.0 need one 
 
 | Category | What is removed | Default |
 |---|---|:--:|
-| Browser caches | Web page cache of Chrome, Edge, Brave, Firefox, Arc, Opera and Vivaldi (when closed) | on |
+| Browser caches | Web page cache of Chrome, Edge, Brave, Firefox, Arc, Opera and Vivaldi | on |
 | App caches | `~/Library/Caches` of closed apps. Apple system caches are skipped | on |
 | Editor and chat-app caches | `Cache`, `GPUCache`, `CachedData` and logs of VS Code, Cursor, Slack, Docker Desktop and similar | on |
 | Old logs | User logs older than 7 days (configurable) | on |
@@ -186,7 +200,9 @@ wisp --only browsers,pkgcaches,xcode   # clean just these categories
 wisp --insights         # list large files and big folders worth a look
 wisp apps               # installed apps: source, size, last use
 wisp apps info Slack    # every file that belongs to one app, and why
-wisp apps uninstall Slack --dry-run   # warnings and the plan, nothing changed
+wisp apps uninstall Slack --dry-run   # everything that would go, nothing changed
+wisp apps leftovers     # what apps you removed earlier left behind
+wisp apps retry         # finish uninstalls that left something behind
 wisp apps restore <id>  # put an uninstall back (ids: wisp apps history)
 wisp --self-test        # prove the safety guards work on this Mac
 wisp --help             # every option
@@ -213,7 +229,7 @@ cd wisp
 scripts/build.sh        # → dist/Wisp.app, dist/Wisp.dmg, dist/Wisp.dmg.sha256
 ```
 
-Run the tests with `engine/wisp.sh --self-test`, `tests/e2e.sh` and `tests/apps.sh`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Run the tests with `engine/wisp.sh --self-test`, `tests/e2e.sh`, `tests/apps.sh` and `tests/app.sh`. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## FAQ
 
@@ -223,13 +239,14 @@ passwords are on its never-touch list and rejected by its guard. It only clears 
 that is running.
 
 **Why did it skip some apps?**
-Apps that are open are skipped so nothing is deleted from under them. Quit them and press *Rescan*.
+Nothing is deleted from under an open app. Wisp offers to close them first; choose *Clean without closing* to leave them alone.
 
 **Is `--dry-run` really a dry run?**
 Yes. Every deletion goes through three functions and each is a no-op in dry-run mode. The test suite checks this.
 
 **Does it need admin rights?**
-No. It never uses `sudo` unless you pass `--system` or `--maintenance` yourself on the command line. The app never does.
+The app never runs anything as administrator. When macOS protects an app, Finder moves it to the Trash and may ask for your
+password itself. On the command line, `sudo` is used only with `--system` or `--maintenance`.
 
 **Which Macs and macOS versions work?**
 The app is a universal binary (Apple Silicon and Intel) built for macOS 11 and later. Automated tests run on
@@ -245,9 +262,9 @@ previews: usable and tested, but still evolving. The plan is public, tracked in
 | Version | Focus |
 |---|---|
 | **0.1.0** | First public preview: app, engine, safety checks, DMG download, Homebrew tap |
-| **0.2.0** (current) | Apps view, uninstaller with undo, menu bar Quick Clean, Preferences and signed in-app updates |
-| **0.3.0** | Leftovers of removed apps, installer packages, background services, system extensions and vendor uninstallers |
-| **0.4.0** | Developer tool uninstalls and suggestions, more cleaning categories, scheduled cleans |
+| **0.2.0** | Apps view, uninstaller with undo, menu bar Quick Clean, Preferences and signed in-app updates |
+| **0.3.0** (current) | One-press clean that handles open apps, one-press uninstall that keeps track of anything left behind, leftovers of removed apps, menu bar panel, Privacy page, new layout |
+| **0.4.0** (next) | Developer tool uninstalls and suggestions, more cleaning categories, scheduled cleans |
 | **1.0.0** | Notarised app, stable safety rules, submission to official Homebrew |
 
 Have an idea? [Start a discussion](https://github.com/karanzykx/wisp/discussions) or open a

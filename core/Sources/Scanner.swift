@@ -62,8 +62,6 @@ public enum AppScanner {
                     app.source = .appStore
                 } else if let token = linked ?? installed?.token {
                     app.source = .homebrew; app.sourceDetail = token
-                    app.caskNeedsAdmin = book.recipes[token]?.needsAdmin ?? true   // unknown recipe: assume it does
-                    app.caskDeletes = book.recipes[token]?.uninstallPaths ?? []
                 } else if app.path.hasPrefix(env.system("/Applications/Setapp/")) {
                     app.source = .setapp
                 } else if app.path.contains("/Steam/") {

@@ -17,7 +17,9 @@ final class Engine: ObservableObject {
     // Clean tab
     @Published var phase: Phase = .scanning
     @Published var categories: [Category] = []
-    @Published var busyApps: [String] = []
+    @Published var held: [HeldCache] = []           // caches that open apps are keeping
+    @Published var openApps: [OpenApp] = []
+    @Published var askingToQuit = false
     @Published var status = "Looking for junk…"
     @Published var progress = 0.0
     @Published var freedKB = 0.0
@@ -48,6 +50,7 @@ final class Engine: ObservableObject {
     private var result: [String]?
     private var errorCode: String?
     private var toastToken = 0
+    private var reopenAfter: [String] = []
 
     static let isSnapshotRun = ProcessInfo.processInfo.environment["WISP_SNAPSHOT"] != nil
 
@@ -55,10 +58,14 @@ final class Engine: ObservableObject {
         let d = UserDefaults.standard
         let ld = d.integer(forKey: "logDays"); logDays = ld > 0 ? ld : 7
         let dd = d.integer(forKey: "depDays"); depDays = dd >= 14 ? dd : 90
-        if let data = d.data(forKey: "history"),
-           let list = try? JSONDecoder().decode([RunRecord].self, from: data) { history = list }
+        loadHistory()
         reloadConfig()
         refreshDisk()
+    }
+
+    func loadHistory() {
+        if let data = UserDefaults.standard.data(forKey: "history"),
+           let list = try? JSONDecoder().decode([RunRecord].self, from: data) { history = list }
     }
 
     // MARK: Derived
@@ -79,7 +86,7 @@ final class Engine: ObservableObject {
 
     func scan() {
         guard procs["main"] == nil else { return }
-        phase = .scanning; categories = []; busyApps = []; notices = []; progress = 0
+        phase = .scanning; categories = []; held = []; openApps = []; askingToQuit = false; notices = []; progress = 0
         status = "Looking for junk…"; result = nil; errorCode = nil; freedKB = 0
         refreshDisk()
         let started = runScript(tag: "main", ["--dry-run", "--yes", "--app", "--no-report"] + rules,
@@ -88,9 +95,71 @@ final class Engine: ObservableObject {
         if !started { fail("The cleaning script could not be started.") }
     }
 
-    /// Only ever called from a deliberate click on the Clean button.
+    /// The Clean button. If open apps are keeping a worthwhile amount, asks about them first.
+    func cleanPressed() {
+        guard phase == .ready, Date().timeIntervalSince(readySince) > 0.6 else { return }
+        if openApps.isEmpty || OpenApps.gain(relevantHeld, quitting: Set(openApps.map { $0.path })).reduce(0, { $0 + $1.kb }) < 20_480 {
+            clean()
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { askingToQuit = true }
+        }
+    }
+
+    /// Held caches count only when they are safe ones and their category was not switched off.
+    var relevantHeld: [HeldCache] {
+        held.filter { h in
+            (h.risk == .safe || h.risk == .rebuild) && (categories.first { $0.id == h.category }?.selected ?? true)
+        }
+    }
+    var heldGainKB: Double {
+        OpenApps.gain(relevantHeld, quitting: Set(openApps.filter { $0.ticked }.map { $0.path })).reduce(0) { $0 + $1.kb }
+    }
+
+    /// Quits the ticked apps, cleans, and opens them again.
+    func quitAndClean(reopen: Bool) {
+        guard phase == .ready, !Engine.isSnapshotRun, !Engine.isDemo else { return }
+        askingToQuit = false
+        let paths = openApps.filter { $0.ticked }.map { $0.path }
+        guard !paths.isEmpty else { clean(); return }
+        phase = .cleaning; progress = 0
+        status = paths.count == 1 ? "Closing \(OpenApps.name(paths[0]))…" : "Closing \(paths.count) apps…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            var open = Quitter.quit(paths)
+            if !open.isEmpty {
+                let force = DispatchQueue.main.sync { Engine.askToForce(open.map(OpenApps.name), verb: "clean its files") }
+                open = Quitter.quit(open, timeout: force ? 5 : 20, force: force)
+            }
+            DispatchQueue.main.async {
+                let closed = paths.filter { !open.contains($0) }
+                closed.forEach { ActivityLog.note(.closed, "Closed \(OpenApps.name($0))\(reopen ? ", to open it again after cleaning" : "")") }
+                let freed = OpenApps.gain(self.relevantHeld, quitting: Set(closed))
+                for h in freed where !self.categories.contains(where: { $0.id == h.category }) {
+                    self.categories.append(Category(id: h.category, order: -1, title: h.title, risk: h.risk, kb: 0,
+                                                    symbol: "sparkles", desc: "", selected: true))
+                }
+                for h in freed { if let i = self.categories.firstIndex(where: { $0.id == h.category }) { self.categories[i].kb = max(self.categories[i].kb, 0) + h.kb } }
+                self.reopenAfter = reopen ? closed : []
+                self.phase = .ready
+                self.clean()
+            }
+        }
+    }
+
+    /// Asks before anything unsaved could be lost.
+    static func askToForce(_ names: [String], verb: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "\(names.joined(separator: ", ")) \(names.count == 1 ? "is" : "are") still open"
+        alert.informativeText = "It may be asking you to save something. Save it and choose Try Again, or force it to quit to \(verb). Unsaved work would be lost."
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Force Quit")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// Only ever called from a deliberate click.
     func clean() {
-        guard phase == .ready, Date().timeIntervalSince(readySince) > 1.0, !Engine.isSnapshotRun else { return }
+        askingToQuit = false
+        guard phase == .ready, !Engine.isSnapshotRun, !Engine.isDemo else { return }
         let ids = categories.filter { $0.selected }.map { $0.id }
         guard !ids.isEmpty else { return }
         phase = .cleaning; progress = 0; status = "Starting…"; result = nil; errorCode = nil
@@ -100,9 +169,18 @@ final class Engine: ObservableObject {
         if !started { fail("The cleaning script could not be started.") }
     }
 
+    func emptyTrash() {
+        guard let i = categories.firstIndex(where: { $0.id == "trash" }), phase == .done, !Engine.isDemo, !Engine.isSnapshotRun else { return }
+        for j in categories.indices { categories[j].selected = j == i }
+        categories[i].state = .idle
+        notices = []
+        phase = .ready
+        clean()
+    }
+
     // MARK: Quick Clean (menu bar)
 
-    static let quickCategories = "browsers,appcaches,electron,logs,pkgcaches,toolcaches"
+    static let quickCategories = "browsers,appcaches,electron,logs,toolcaches"      // quick to measure, safe to lose
 
     /// A dry run of the safe categories. Calls back with what it found, and false if it could not run.
     func quickPreview(_ done: @escaping ([(id: String, title: String, kb: Double)], Bool) -> Void) -> Bool {
@@ -137,14 +215,12 @@ final class Engine: ObservableObject {
     }
 
     private func record(_ run: RunRecord) {
+        ActivityLog.note(.cleaned, "Cleaned \(Fmt.size(run.freedKB)): \(run.categories.joined(separator: ", "))")
+        QuickClean.shared.forget()
         history.insert(run, at: 0)
         if history.count > 200 { history = Array(history.prefix(200)) }
         if let data = try? JSONEncoder().encode(history) { UserDefaults.standard.set(data, forKey: "history") }
         refreshDisk()
-    }
-
-    func riskyCategoriesSelected() -> [Category] {
-        categories.filter { $0.selected && $0.risk.needsConfirm }
     }
 
     func toggle(_ id: String) {
@@ -152,11 +228,16 @@ final class Engine: ObservableObject {
         categories[i].selected.toggle()
     }
 
-    func selectSafeOnly() {
-        for i in categories.indices { categories[i].selected = categories[i].risk == .safe }
+    /// Turning a group on ticks what was ticked after the scan, not the things that cost time to replace.
+    func setGroup(_ group: JunkGroup, on: Bool) {
+        guard phase == .ready else { return }
+        let mine = categories.indices.filter { JunkGroup.of(categories[$0].id) == group }
+        let anyPreset = mine.contains { categories[$0].preset }
+        for i in mine { categories[i].selected = on && (categories[i].preset || !anyPreset) }
     }
-    func selectNone() {
-        for i in categories.indices { categories[i].selected = false }
+    func toggleOpenApp(_ path: String) {
+        guard let i = openApps.firstIndex(where: { $0.path == path }) else { return }
+        openApps[i].ticked.toggle()
     }
 
     /// Adds a path to the never-touch list and drops it from the current results.
@@ -184,16 +265,15 @@ final class Engine: ObservableObject {
         case "SECTION":
             guard p.count > 1 else { return }
             status = (phase == .cleaning ? "Cleaning " : "Looking at ") + Engine.sectionName(p[1]) + "…"
-        case "BUSY":
-            guard p.count > 1, phase == .scanning else { return }
-            for raw in p[1].components(separatedBy: ", ") {
-                let name = Engine.friendly(raw.trimmingCharacters(in: .whitespaces))
-                if !name.isEmpty, !name.contains("."), !busyApps.contains(name) { busyApps.append(name) }
-            }
+        case "HELD":
+            guard phase == .scanning, p.count >= 8, let kb = Double(p[2]) else { return }
+            let pids = p[5].split(separator: " ").compactMap { pid_t($0) }
+            held.append(HeldCache(category: p[1], title: p[6], risk: Risk(raw: p[7]), kb: kb, path: p[3],
+                                  holders: OpenApps.holders(ident: p[4], pids: pids)))
         case "CAT":
             guard phase == .scanning, p.count >= 8 else { return }
             let c = Category(id: p[1], order: categories.count, title: p[2], risk: Risk(raw: p[3]),
-                             kb: Double(p[4]) ?? -1, symbol: p[6], desc: p[7], selected: p[5] == "y")
+                             kb: Double(p[4]) ?? -1, symbol: p[6], desc: p[7], selected: p[5] == "y", preset: p[5] == "y")
             withAnimation(.easeOut(duration: 0.3)) { categories.append(c) }
         case "ITEM":
             guard phase == .scanning, p.count >= 4, let i = categories.firstIndex(where: { $0.id == p[1] }) else { return }
@@ -218,6 +298,7 @@ final class Engine: ObservableObject {
         withAnimation(.easeOut(duration: 0.4)) {
             progress = 1
             categories.sort { ($0.kb < 0 ? 0 : $0.kb) > ($1.kb < 0 ? 0 : $1.kb) }
+            openApps = OpenApps.list(relevantHeld)
             phase = .ready
         }
         readySince = Date()
@@ -225,13 +306,19 @@ final class Engine: ObservableObject {
     }
 
     private func finishClean(_ code: Int32) {
+        OpenApps.reopen(reopenAfter)
+        reopenAfter = []
         if let e = errorCode { fail(e == "busy" ? "Another clean is already running." : "The clean was interrupted."); return }
         guard let r = result, r.count >= 5, let kb = Double(r[2]), let before = Double(r[3]), let after = Double(r[4]) else {
             fail("The cleaner stopped unexpectedly (code \(code)). Open the log for details."); return
         }
         freedKB = max(kb, after - before)    // brew / docker / pnpm savings only show up as free space
         let names = categories.filter { $0.selected }.map { $0.title }
-        record(RunRecord(date: Date(), freedKB: freedKB, categories: names))
+        let sizes = categories.compactMap { c -> RunRecord.Part? in
+            if case .done(let kb) = c.state { return RunRecord.Part(title: c.title, kb: kb) }
+            return nil
+        }
+        record(RunRecord(date: Date(), freedKB: freedKB, categories: names, parts: sizes, problems: notices.isEmpty ? nil : notices))
         withAnimation(.easeOut(duration: 0.4)) { progress = 1 }
         withAnimation(.spring(response: 0.5, dampingFraction: 0.65)) { phase = .done }
     }
@@ -352,14 +439,6 @@ final class Engine: ObservableObject {
         return t
     }
 
-    static func friendly(_ n: String) -> String {
-        switch n {
-        case "Code": return "VS Code"
-        case "Google": return "Google Chrome"
-        default: return n
-        }
-    }
-
     // MARK: Process plumbing
 
     private var scriptPath: String? { Bundle.main.path(forResource: "wisp", ofType: "sh") }
@@ -429,7 +508,7 @@ final class Engine: ObservableObject {
             let kb = items.isEmpty ? -1 : items.reduce(0) { $0 + $1.1 }
             return Category(id: id, order: i, title: title, risk: risk, kb: kb, symbol: symbol, desc: desc,
                             items: items.map { CleanItem(path: NSHomeDirectory() + "/" + $0.0, kb: $0.1) },
-                            selected: on, state: done ? .done(kb) : .idle)
+                            selected: on, state: done && on ? .done(kb) : .idle, preset: on)
         }
         let cleaning = kind == "cleaning", done = kind == "done"
         let working = cleaning || done
@@ -458,7 +537,10 @@ final class Engine: ObservableObject {
                 "Permanent: items in the Trash cannot be recovered afterwards. Off by default.", on: false, items: [])
         ]
         categories[6].kb = 380_000
-        busyApps = ["Google Chrome", "Slack"]
+        held = [HeldCache(category: "browsers", title: "Browser caches", risk: .safe, kb: 1_960_000, path: "", holders: ["/Applications/Browser.app"]),
+                HeldCache(category: "electron", title: "Editor & chat-app caches", risk: .safe, kb: 910_000, path: "", holders: ["/Applications/Code Forge.app"])]
+        openApps = OpenApps.list(held)
+        askingToQuit = ProcessInfo.processInfo.environment["WISP_SHEET"] == "quit"
         status = "Cleaning Package download caches…"
         progress = 0.45
         freedKB = categories.filter { $0.selected && $0.kb > 0 }.reduce(0) { $0 + $1.kb }
@@ -483,7 +565,7 @@ final class Engine: ObservableObject {
         ]
         keepEntries = ["~/Library/Caches/com.spotify.client", "Obsidian"]
         rootEntries = ["~/Work/clients"]
-        scriptVersion = "0.2.0"
+        scriptVersion = "0.3.0"
 
         phase = cleaning ? .cleaning : (done ? .done : .ready)
         readySince = Date.distantPast

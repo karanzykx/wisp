@@ -56,7 +56,8 @@ make_app "$A/Pkg Tool.app"    com.example.pkgtool
 make_app "$A/Store App.app"   com.example.store
 make_app "$A/Brewed.app"      com.example.brewed
 make_app "$A/Namesake.app"    com.example.namesake
-make_app "$A/Surfer.app"      com.example.surfer
+make_app "$A/Surfer.app"      com.example.surfer                   # a browser: it opens web links
+plutil -insert CFBundleURLTypes -json '[{"CFBundleURLSchemes":["https"]}]' "$A/Surfer.app/Contents/Info.plist"
 make_app "$H/Applications/Surfer Apps/Mail Page.app" com.example.surfer.app.abcdef
 make_app "$A/Utilities/Nested Tool.app" com.example.nested
 mkdir -p "$A/Broken.app/Contents"                                  # no Info.plist
@@ -82,6 +83,9 @@ file "$L/Caches/com.acme.editor.beta/blob"
 file "$L/Caches/com.acme.editorial/blob"
 file "$L/Caches/com.acme/blob"
 file "$S/Library/PrivilegedHelperTools/com.acme.editor"
+RECENTS="$L/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments"
+file "$RECENTS/com.acme.editor.sfl3"; file "$RECENTS/com.acme.editor.beta.sfl3"
+file "$L/Application Support/CrashReporter/Acme Editor_01234567-89AB-CDEF-0123-456789ABCDEF.plist"
 make_plist "$L/LaunchAgents/com.acme.helper.plist" Label com.acme.helper Program "$A/Acme Editor.app/Contents/MacOS/run"
 make_plist "$L/LaunchAgents/com.other.agent.plist" Label com.other.agent Program /usr/bin/true
 
@@ -135,8 +139,10 @@ JSON
 
 snapshot() { (cd "$T" && find home sys -exec stat -f '%N %z %m' {} + | sort | shasum -a 256); }
 BEFORE="$(snapshot)"
-apps() { "$BIN" --home "$H" --root "$S" --trash "$T/trash" --pkgutil "$T/pkgutil" --recipes "$T/cask.json" \
-           --brew "$T/brew" --no-spotlight "$@"; }
+ACCESS=--full-access      # "Full Disk Access" is on, unless a test clears this
+# shellcheck disable=SC2086  # empty means no argument
+apps() { "$BIN" $ACCESS --home "$H" --root "$S" --trash "$T/trash" --pkgutil "$T/pkgutil" --recipes "$T/cask.json" \
+           --finder "$T/finder" --no-spotlight "$@"; }
 mkdir -p "$T/pristine"; cp -Rp "$H" "$S" "$T/pristine/"
 apps --json >"$T/out.json" 2>"$T/err.txt"
 
@@ -155,13 +161,13 @@ has()  { expect "$1: matches $2" q "$1" "'$2' in f"; }
 none() { expect "$1: leaves out $2" q "$1" "'$2' not in f"; }
 tier() { expect "$1: $2 is $3" q "$1" "f.get('$2', {}).get('tier') == '$3'"; }
 
-group "1/10  Finding apps"
+group "1/12  Finding apps"
 expect "the scan succeeds" test -s "$T/out.json"
 expect "apps in subfolders are found" q "Nested Tool" "a is not None"
 expect "an app without Info.plist is skipped" q "Broken" "a is None"
 expect "an app with a path-like identifier is skipped" q "Evil" "a is None"
 
-group "2/10  Where each app came from"
+group "2/12  Where each app came from"
 for pair in "Acme Editor:direct" "Store App:appStore" "Pkg Tool:package" "Brewed:homebrew"; do
   expect "${pair%%:*} is ${pair##*:}" q "${pair%%:*}" "a['source'] == '${pair##*:}'"
 done
@@ -169,7 +175,7 @@ expect "an installed package cask is recognised" q "Tunnel" "a['source'] == 'hom
 expect "a helper that the cask only quits is not claimed" q "Auto Updater" "a['source'] == 'direct' and a['files'] == []"
 expect "its own uninstaller is found" q "Pkg Tool" "[u.split('/')[-1] for u in a['uninstallers']] == ['uninstall.sh']"
 
-group "3/10  Exact matches"
+group "3/12  Exact matches"
 E="Acme Editor"
 for p in "~/Library/Caches/com.acme.editor" "~/Library/Caches/com.acme.editor.ShipIt" "~/Library/Preferences/com.acme.editor.plist" \
          "~/Library/Preferences/ByHost/com.acme.editor.01234567-89AB-CDEF-0123-456789ABCDEF.plist" \
@@ -177,6 +183,10 @@ for p in "~/Library/Caches/com.acme.editor" "~/Library/Caches/com.acme.editor.Sh
          "/Library/PrivilegedHelperTools/com.acme.editor" "~/Library/LaunchAgents/com.acme.helper.plist"; do
   tier "$E" "$p" certain
 done
+R="~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments"
+tier "$E" "$R/com.acme.editor.sfl3" certain
+none "$E" "$R/com.acme.editor.beta.sfl3"
+tier "$E" "~/Library/Application Support/CrashReporter/Acme Editor_01234567-89AB-CDEF-0123-456789ABCDEF.plist" certain
 none "$E" "~/Library/Caches/com.acme.editor.beta"
 none "$E" "~/Library/Caches/com.acme.editorial"
 none "$E" "~/Library/Caches/com.acme"
@@ -191,7 +201,7 @@ expect "a name-only match is never removed by default" q "$E" "not any(x['remove
 expect "sizes are measured" q "$E" "f['~/Library/Caches/com.acme.editor']['kb'] >= 512"
 expect "containers are not opened by the list" q "$E" "f['~/Library/Containers/com.acme.editor.share']['kb'] == -1"
 
-group "4/10  Shared files and receipts"
+group "4/12  Shared files and receipts"
 G="~/Library/Group Containers/TEAM1.com.acme.shared"
 tier "$E" "$G" strong
 expect "the group folder is marked shared" q "$E" "f['$G']['sharedWith'] == ['Acme Notes']"
@@ -202,7 +212,7 @@ none "$P" "/Library/Application Support"
 none "$P" "/Library/LaunchDaemons"
 none "$P" "/Library/Keychains/System.keychain"
 
-group "5/10  Recipes and the never-list"
+group "5/12  Recipes and the never-list"
 B="Brewed"
 tier "$B" "~/.brewed" strong
 has  "$B" "~/Library/Application Support/Vendor/Brewed"
@@ -217,7 +227,7 @@ expect "nothing resolves into Documents" q "$B" "not any('Documents' in k for k 
 tier "Namesake" "~/Library/Application Support/NamesakeData" possible
 tier "Tunnel" "~/Library/Application Support/TunnelState" strong
 
-group "6/10  Scanning is read-only"
+group "6/12  Scanning is read-only"
 apps info "Acme Editor" >"$T/info.txt" 2>&1
 expect "info shows a reason for a match" grep -q "Named after the bundle ID com.acme.editor" "$T/info.txt"
 expect "info says nothing was changed" grep -q "Nothing was changed" "$T/info.txt"
@@ -233,26 +243,40 @@ expect "pkgutil is only asked questions" bash -c '! grep -rnE -- "--(forget|expa
 # ── Removal ──────────────────────────────────────────────────────────────────
 reset() {
   chmod -R u+w "$H" "$S" 2>/dev/null
-  rm -rf "${H:?}" "${S:?}" "$T/trash" "$T/brew.log"
+  rm -rf "${H:?}" "${S:?}" "$T/trash" "$T"/finder.log "$T"/finder-says-no "$T"/finder-refuses; mkdir -p "$T/trash"
   cp -Rp "$T/pristine/home" "$H"; cp -Rp "$T/pristine/sys" "$S"
 }
-cat >"$T/brew" <<SH
+# Stands in for Finder: moves items to the fake Trash and prints where they went, or carries one back.
+# What Finder is allowed to do is imitated by making the fake system writable first.
+cat >"$T/finder" <<SH
 #!/bin/bash
-echo "\$*" >>"$T/brew.log"
-[[ -e "$T/brew-fails" ]] && { echo "Error: something went wrong"; exit 1; }
-mv "$S/Applications/Brewed.app" "$T/brew-removed-\$\$"
+job="\$1"; shift
+printf '%s|' "\$job" "\$@" >>"$T/finder.log"; echo >>"$T/finder.log"
+[[ -e "$T/finder-says-no" ]] && { echo "User canceled. (-128)"; exit 1; }
+if [[ "\$job" == move ]]; then chmod u+w "\$1" "\$(dirname "\$2")"; mv "\$1" "\$2"; exit; fi
+for p in "\$@"; do   # like the real one, a single refusal fails the whole request
+  # Finder may not touch private app folders on behalf of another program.
+  [[ "\$p" == */Library/Containers/* || "\$p" == */Library/Group\ Containers/* ]] && { echo "Finder got an error (-5000)"; exit 1; }
+  grep -qxF "\$p" "$T/finder-refuses" 2>/dev/null && { echo "Finder got an error (-8003)"; exit 1; }
+done
+for p in "\$@"; do
+  [[ -L "\$p" ]] || chmod u+w "\$p"; chmod u+w "\$(dirname "\$p")"
+  d="\$(mktemp -d "$T/trash/f.XXXXXX")"; mv "\$p" "\$d/"
+  python3 -c 'import sys, urllib.parse; print("file:///.nofollow" + urllib.parse.quote(sys.argv[1]) + "/")' "\$d/\$(basename "\$p")"
+done
 SH
-chmod +x "$T/brew"
-here()  { [[ -e "$1" ]]; }
-away()  { [[ ! -e "$1" ]]; }
-tree()  { (cd "$T" && find home sys ! -path 'home/Library/Application Support/Wisp*' -type f -exec stat -f '%N %z' {} + | sort | shasum -a 256); }
+chmod +x "$T/finder"
+here()  { [[ -e "$1" || -L "$1" ]]; }
+away()  { ! here "$1"; }
+tree()  { (cd "$T" && find home sys ! -path 'home/Library/Application Support/Wisp*' \( -type f -o -type l \) -exec stat -f '%N %z' {} + | sort | shasum -a 256); }
 says()  { grep -q -- "$1" "$T/run.txt"; }
 remove() { local answer="$1"; shift; printf '%s\n' "$answer" | apps uninstall "$@" >"$T/run.txt" 2>&1; }
+last()  { apps history | awk 'NR==1{print $1}'; }
 
-group "7/10  Warnings and refusals"
+group "7/12  Refusals"
 reset; FRESH="$(tree)"
 apps uninstall "Acme Editor" --dry-run >"$T/run.txt" 2>&1
-expect "a dry run lists the plan" says "Goes to the Trash"
+expect "a dry run lists what goes" says "Goes to the Trash"
 expect "a dry run changes nothing" test "$(tree)" = "$FRESH"
 remove "yes" "Acme Editor"
 expect "anything but the app's name cancels" says "Not confirmed"
@@ -261,46 +285,46 @@ remove "Acme" "Acme"
 expect "a partial name never selects an app to remove" says "Did you mean"
 echo "/Applications/Acme Editor.app" >"$S/running.txt"
 remove "Acme Editor" "Acme Editor"
-expect "an open app is not touched" says "is open"
+expect "an app that will not quit is not touched" says "still open"
+expect "and neither are its files" here "$L/Caches/com.acme.editor/blob"
 rm "$S/running.txt"
 echo "$S/Applications/Acme Editor.app" >>"$H/.config/wisp/keep.txt"
 remove "Acme Editor" "Acme Editor"
 expect "an app on the never-touch list is refused" says "never-touch list"
-expect "nothing moved for refused apps" away "$T/trash"
-apps uninstall "Pkg Tool" --dry-run >"$T/run.txt" 2>&1
-expect "an app with its own uninstaller is warned about" says "CAREFUL  It has its own uninstaller"
-apps uninstall "Surfer" --dry-run >"$T/run.txt" 2>&1
-expect "removing a browser warns about its web apps" says "Web apps made with it will stop working. Mail Page."
+expect "nothing moved for refused apps" test -z "$(ls -A "$T/trash")"
 
-group "8/10  Keep my data, then put it back"
+group "8/12  Remove everything, then put it back"
 reset; FRESH="$(tree)"
 remove "Acme Editor" "Acme Editor"
-expect "the app is moved" away "$S/Applications/Acme Editor.app"
-expect "its cache is moved" away "$L/Caches/com.acme.editor"
-expect "its background item is moved" away "$L/LaunchAgents/com.acme.helper.plist"
-for p in "$L/Application Support/com.acme.editor/data" "$L/Preferences/com.acme.editor.plist" \
-         "$L/Containers/com.acme.editor.share/data" "$L/Group Containers/TEAM1.com.acme.shared/data" \
-         "$L/Application Support/Acme Editor/data" "$L/Caches/com.acme.editor.beta/blob" "$L/Caches/com.acme.editorial/blob" \
-         "$S/Applications/Acme Notes.app" "$S/Applications/Acme Editor Beta.app" "$H/Documents/thesis.txt"; do
+for p in "$S/Applications/Acme Editor.app" "$L/Caches/com.acme.editor" "$L/LaunchAgents/com.acme.helper.plist" \
+         "$L/Application Support/com.acme.editor" "$L/Preferences/com.acme.editor.plist" "$L/Containers/com.acme.editor.share"; do
+  expect "gone: ${p#"$T"/}" away "$p"
+done
+for p in "$L/Group Containers/TEAM1.com.acme.shared/data" "$L/Application Support/Acme Editor/data" \
+         "$L/Caches/com.acme.editor.beta/blob" "$L/Caches/com.acme.editorial/blob" "$S/Applications/Acme Notes.app" \
+         "$S/Applications/Acme Editor Beta.app" "$H/Documents/thesis.txt"; do
   expect "kept: ${p#"$T"/}" here "$p"
 done
-ID="$(apps history | awk 'NR==1{print $1}')"
+expect "nothing is deleted, only moved" test "$(find "$T/trash" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" -ge 6
+ID="$(last)"
 expect "the uninstall is written down" test -n "$ID"
 apps restore "$ID" >"$T/run.txt" 2>&1
-expect "restore reports success" says "Put back"
 expect "everything is back exactly as it was" test "$(tree)" = "$FRESH"
 
-group "9/10  Remove everything"
 reset
-remove "Acme Editor" "Acme Editor" --data
-expect "data is moved" away "$L/Application Support/com.acme.editor"
-expect "settings are moved" away "$L/Preferences/com.acme.editor.plist"
-expect "its container is moved" away "$L/Containers/com.acme.editor.share"
-expect "the shared group stays" here "$L/Group Containers/TEAM1.com.acme.shared/data"
-expect "a name-only folder stays" here "$L/Application Support/Acme Editor/data"
-expect "the neighbouring beta stays" here "$L/Caches/com.acme.editor.beta/blob"
-expect "nothing is deleted, only moved" test "$(find "$T/trash" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" -ge 5
-ID="$(apps history | awk 'NR==1{print $1}')"
+remove "Acme Editor" "Acme Editor" --keep-data
+expect "--keep-data removes the app" away "$S/Applications/Acme Editor.app"
+expect "--keep-data removes its cache" away "$L/Caches/com.acme.editor"
+expect "--keep-data keeps its data" here "$L/Application Support/com.acme.editor/data"
+expect "--keep-data keeps its settings" here "$L/Preferences/com.acme.editor.plist"
+apps leftovers >"$T/run.txt" 2>&1
+expect "data you chose to keep is not called a leftover" bash -c '! grep -q "com.acme.editor" "$1"' _ "$T/run.txt"
+
+reset
+for d in "$L/Application Support/com.example.surfer" "$L/Preferences/com.example.surfer"; do file "$d/profile"; done
+remove "Surfer" "Surfer"
+expect "a browser's profile is kept unless asked for" here "$L/Application Support/com.example.surfer/profile"
+remove "Acme Editor" "Acme Editor"; ID="$(last)"
 J="$H/Library/Application Support/Wisp/Uninstalls/$ID.json"
 /usr/bin/python3 -I - "$J" "$H" <<'PY'
 import json, sys
@@ -313,8 +337,8 @@ expect "an edited record cannot write outside app folders" away "$H/Documents/pl
 
 # A restore that was interrupted can be run again and finishes.
 reset
-remove "Acme Editor" "Acme Editor" --data
-ID="$(apps history | awk 'NR==1{print $1}')"
+remove "Acme Editor" "Acme Editor"
+ID="$(last)"
 FIRST="$(find "$T/trash" -mindepth 1 -maxdepth 1 | head -1)"
 mv "$FIRST" "$T/held-back"
 apps restore "$ID" >"$T/run.txt" 2>&1
@@ -324,51 +348,141 @@ apps restore "$ID" >"$T/run.txt" 2>&1
 expect "running the restore again finishes it" says "Put back"
 expect "and the record is then marked as restored" test -z "$(apps history | grep -v 'put back' | grep "$ID")"
 
-group "10/10  Homebrew, Finder, passwords and links"
+group "9/12  Homebrew"
 reset
-remove "Brewed" "Brewed" --data
-expect "Homebrew is asked to uninstall the cask" grep -qx "uninstall --cask brewed" "$T/brew.log"
-expect "the leftovers are moved" away "$H/.brewed"
+file "$S/opt/homebrew/bin/other"
+ln -s "$S/Applications/Brewed.app/Contents/MacOS/run" "$S/opt/homebrew/bin/brewed"
+ln -s "$S/Applications/Acme Notes.app/Contents/MacOS/run" "$S/opt/homebrew/bin/notes"
+FRESH="$(tree)"
+remove "Brewed" "Brewed"
+expect "the app and its leftovers go" away "$H/.brewed"
+expect "Homebrew no longer lists it" away "$S/opt/homebrew/Caskroom/brewed"
+expect "Homebrew's other records stay" here "$S/opt/homebrew/Caskroom/tunnel-app"
+expect "its command line link goes" away "$S/opt/homebrew/bin/brewed"
+expect "another app's link stays" here "$S/opt/homebrew/bin/notes"
 expect "the shared updater stays" here "$L/Application Support/GoogleSoftwareUpdate/u"
-reset; touch "$T/brew-fails"
-remove "Brewed" "Brewed" --data
-expect "if Homebrew fails, it is reported" says "something went wrong"
-expect "if Homebrew fails, no file is touched" here "$H/.brewed/config"
-rm "$T/brew-fails"
+apps restore "$(last)" >"$T/run.txt" 2>&1
+expect "the app, its link and the record all come back" test "$(tree)" = "$FRESH"
 
 reset
 mv "$L/Application Support/Vendor" "$H/Documents/vendor"
 ln -s "$H/Documents/vendor" "$L/Application Support/Vendor"
-remove "Brewed" "Brewed" --data
+remove "Brewed" "Brewed"
 expect "a linked folder cannot lead the move into Documents" here "$H/Documents/vendor/Brewed/data"
 
-reset
-printf 'Tunnel\nstop\n' | apps uninstall "Tunnel" >"$T/run.txt" 2>&1
-expect "a package cask is handed to Terminal" says "brew uninstall --cask tunnel-app"
-expect "stopping there changes nothing" here "$S/Applications/Tunnel.app"
-printf 'Tunnel\n' | apps uninstall "Tunnel" >"$T/run.txt" 2>&1 &
-WAITER=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$WAITER" 2>/dev/null || break; sleep 0.3; done
-if kill -0 "$WAITER" 2>/dev/null; then kill "$WAITER" 2>/dev/null; fail "input ending does not leave it waiting or looping"; else pass "input ending does not leave it waiting or looping"; fi
-
+group "10/12  What macOS protects goes through Finder"
 reset; chmod a-w "$S/Applications/Store App.app"
-file "$L/Caches/com.example.store/blob"
-printf 'Store App\nstop\n' | apps uninstall "Store App" >"$T/run.txt" 2>&1
-expect "a protected app is handed to Finder" says "in Finder"
-expect "its files wait until the app is gone" here "$L/Caches/com.example.store/blob"
-{ echo "Store App"; sleep 4; chmod u+w "$S/Applications/Store App.app"; mv "$S/Applications/Store App.app" "$T/by-hand-$$"; echo; } \
-  | apps uninstall "Store App" >"$T/run.txt" 2>&1
-expect "once Finder has removed it, the files follow" away "$L/Caches/com.example.store"
+file "$L/Caches/com.example.store/blob"; FRESH="$(tree)"
+: >"$T/finder-says-no"
+remove "Store App" "Store App"
+expect "dismissing Finder's window is reported" says "Cancelled"
+expect "and nothing at all was changed" bash -c '[[ -e "$1" && -e "$2" && -z "$(ls -A "$3")" ]]' _ "$S/Applications/Store App.app" "$L/Caches/com.example.store/blob" "$T/trash"
+rm "$T/finder-says-no"
+remove "Store App" "Store App"
+expect "with permission, the protected app goes" away "$S/Applications/Store App.app"
+expect "and its files follow" away "$L/Caches/com.example.store"
+APPDIR="$(find "$T/trash" -maxdepth 2 -name 'Store App.app')"
+expect "it is in the Trash, not deleted" test -n "$APPDIR"
+chmod a-w "$APPDIR"
+apps restore "$(last)" >"$T/run.txt" 2>&1; chmod u+w "$S/Applications/Store App.app"
+expect "a protected app can be put back too" test "$(tree)" = "$FRESH"
 
-reset; chmod a-w "$S/Library/LaunchDaemons"
+reset; chmod a-w "$S/Library/LaunchDaemons" "$S/Library/PrivilegedHelperTools"
+file "$L/Containers/com.example.pkgtool/data"
 remove "Pkg Tool" "Pkg Tool"
-expect "a protected service is left where it is" here "$S/Library/LaunchDaemons/com.example.pkgtool.daemon.plist"
-expect "the command to remove it is given" says "sudo launchctl bootout system"
-expect "the receipt is mentioned" says "sudo pkgutil --forget com.example.pkg.tool"
+expect "a protected service is removed with the app" away "$S/Library/LaunchDaemons/com.example.pkgtool.daemon.plist"
+expect "app and service are one request, so one password" bash -c 'head -n 1 "$1" | grep -q "Pkg Tool.app.*pkgtool.daemon"' _ "$T/finder.log"
+expect "the user is told to restart" says "Restart your Mac"
+expect "its private folder goes as well" away "$L/Containers/com.example.pkgtool"
+
+reset
+mkdir -p "$S/Applications/Tunnel.app/Contents/Library/SystemExtensions/net.example.tunnel.ext.systemextension"
+: >"$T/finder-says-no"
+remove "Tunnel" "Tunnel"
+expect "an app with a system extension is left to Finder" grep -q "Tunnel.app" "$T/finder.log"
+expect "saying no in Finder changes nothing" here "$L/Application Support/TunnelState/data"
+rm "$T/finder-says-no"
+remove "Tunnel" "Tunnel"
+expect "once Finder has removed it, the files follow" away "$L/Application Support/TunnelState"
+
+group "11/12  Nothing that stays behind is forgotten"
+reset; FRESH="$(tree)"
+C="$L/Containers/com.acme.editor.share"
+ACCESS=""
+remove "Acme Editor" "Acme Editor"
+expect "the app is gone" away "$S/Applications/Acme Editor.app"
+expect "without Full Disk Access its private folder stays and is named" says "com.acme.editor.share"
+expect "with a reason" says "Full Disk Access"
+expect "Finder is not asked for what macOS will refuse" bash -c '! grep -q Containers "$1" 2>/dev/null' _ "$T/finder.log"
+expect "everything else still went" away "$L/Application Support/com.acme.editor"
+apps history >"$T/run.txt" 2>&1
+expect "the history remembers it later" says "still there: ~/Library/Containers/com.acme.editor.share"
+apps leftovers >"$T/run.txt" 2>&1
+expect "and the leftovers list it at once, not after a month" says "com.acme.editor"
+expect "under the name of the app" says "Acme Editor"
+expect "without touching the developer's other apps" bash -c '! grep -q "com.acme.notes" "$1"' _ "$T/run.txt"
+apps retry >"$T/run.txt" 2>&1
+expect "trying again too early keeps it on the list" says "1 still there"
+ACCESS=--full-access
+apps retry >"$T/run.txt" 2>&1
+expect "with access, trying again finishes the job" away "$C"
+apps retry >"$T/run.txt" 2>&1
+expect "then nothing is waiting any more" says "Nothing is waiting"
+ACCESS=""
+apps restore "$(last)" >"$T/run.txt" 2>&1
+expect "putting a private folder back without access says why" says "Full Disk Access"
+ACCESS=--full-access
+apps restore "$(last)" >"$T/run.txt" 2>&1
+expect "what was moved later is put back as well" test "$(tree)" = "$FRESH"
+
+reset; ACCESS=""
+remove "Acme Editor" "Acme Editor"
+rm -rf "$C"
+apps retry >"$T/run.txt" 2>&1
+expect "a file that vanished by itself is dropped from the list" says "Nothing is waiting"
+ACCESS=--full-access
+
+reset; chmod a-w "$S/Library/LaunchDaemons" "$S/Library/PrivilegedHelperTools"
+echo "$S/Library/LaunchDaemons/com.example.pkgtool.daemon.plist" >"$T/finder-refuses"
+remove "Pkg Tool" "Pkg Tool"
+expect "one refusal does not hold up the app" away "$S/Applications/Pkg Tool.app"
+expect "and what was refused is named" says "com.example.pkgtool.daemon.plist"
+expect "without asking Finder over and over" test "$(wc -l <"$T/finder.log")" -le 5
+
+reset
+/usr/bin/python3 -I -c 'import json,sys,os; p=sys.argv[1]; os.makedirs(p); json.dump({"id":"20260101-000000-old","appName":"Old","date":700000000,"entries":[],"restored":False}, open(p+"/20260101-000000-old.json","w"))' "$H/Library/Application Support/Wisp/Uninstalls"
+apps history >"$T/run.txt" 2>&1
+expect "records of older versions still open" says "Old"
+
+group "12/12  Leftovers of apps that are gone"
+reset
+OLD=202501010000
+old() { file "$1"; touch -t "$OLD" "$1" "$(dirname "$1")"; }
+old "$L/Application Support/com.gone.player/data"; old "$L/Preferences/com.gone.player.plist"; touch -t "$OLD" "$L/Preferences/com.gone.player.plist"
+old "$L/Containers/org.lost.painter/data"
+old "$L/Application Support/com.acme.oldproduct/data"; old "$L/Preferences/com.acme.oldproduct.plist"
+old "$L/Application Support/com.single.sign/data"
+file "$L/Application Support/com.recent.app/data"; file "$L/Preferences/com.recent.app.plist"
+old "$L/Application Support/com.apple.something/data"; old "$L/Preferences/com.apple.something.plist"
+old "$L/Application Support/My Notes/data"
+apps leftovers >"$T/run.txt" 2>&1
+expect "a removed app's files are found" says "com.gone.player"
+expect "a sandboxed app's container is found" says "org.lost.painter"
+expect "a developer with another app installed is left out" bash -c '! grep -q com.acme "$1"' _ "$T/run.txt"
+expect "one folder alone is not enough evidence" bash -c '! grep -q com.single.sign "$1"' _ "$T/run.txt"
+expect "anything used in the last month is left out" bash -c '! grep -q com.recent.app "$1"' _ "$T/run.txt"
+expect "macOS's own files are left out" bash -c '! grep -q com.apple "$1"' _ "$T/run.txt"
+expect "ordinary folder names are left out" bash -c '! grep -q "My Notes" "$1"' _ "$T/run.txt"
+expect "looking changes nothing" here "$L/Application Support/com.gone.player/data"
+echo yes | apps leftovers --remove >"$T/run.txt" 2>&1
+expect "leftovers move to the Trash" away "$L/Application Support/com.gone.player"
+apps restore "$(last)" >"$T/run.txt" 2>&1
+expect "and can be put back" here "$L/Application Support/com.gone.player/data"
 
 group "Code rules"
 expect "the uninstaller has no permanent delete" bash -c '! grep -rnE "removeItem|unlink|rmdir\(|removefile|truncate|ftruncate|NSAppleScript|\"/bin/rm\"|\"rm\"" "$0/remove" "$0/cli"' "$ROOT"
-expect "it never asks for a password" bash -c '! grep -rnE "AuthorizationExecute|SMJobBless|\"/usr/bin/sudo\"|osascript" "$0/remove" "$0/core" "$0/cli" "$0/app"' "$ROOT"
+expect "a password is only ever typed into macOS's own window" bash -c '! grep -rnE "AuthorizationExecute|SMJobBless|/usr/bin/sudo|hidden answer|SecureField|getpass|SUDO_ASKPASS" "$0/remove" "$0/core" "$0/cli" "$0/app"' "$ROOT"
+expect "nothing is ever run as administrator" bash -c '! grep -rnE "administrator privileges|/usr/bin/sudo|sudo " "$0/remove" "$0/core" "$0/cli" "$0/app"' "$ROOT"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

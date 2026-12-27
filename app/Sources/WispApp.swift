@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
         buildMainMenu()
         updateStatusBar()
+        OtherCopies.close()
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
                                                name: AppSettings.changed, object: nil)
 
@@ -46,7 +47,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Engine.shared.loadDemo(demo)
             if let state = env["WISP_UPDATE_DEMO"] { UpdateModel.shared.loadDemo(state) }
         }
-        if !Engine.isDemo && !Engine.isSnapshotRun { UpdateModel.shared.startAutomaticChecks() }
+        if !Engine.isDemo && !Engine.isSnapshotRun {
+            UpdateModel.shared.startAutomaticChecks()
+            SpaceWatch.shared.start()
+            AppsModel.shared.loadJournals()
+        }
 
         // Test hook: WISP_SNAPSHOT=/path/shot.png saves the window as an image and quits.
         if let path = env["WISP_SNAPSHOT"] {
@@ -74,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let tab = tab { Navigation.shared.tab = tab }
         NSApp.setActivationPolicy(.regular)
         if window == nil {
-            var size = NSSize(width: 780, height: 680)
+            var size = NSSize(width: 1080, height: 720)
             if let wh = env["WISP_SIZE"]?.components(separatedBy: "x"), wh.count == 2,
                let w = Double(wh[0]), let h = Double(wh[1]) { size = NSSize(width: w, height: h) }   // test hook
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -87,16 +92,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.isReleasedWhenClosed = false
             w.backgroundColor = Theme.windowColor        // any extra window area matches the app
             w.contentView = NSHostingView(rootView: RootView())
+            if env["WISP_PANEL"] != nil && Engine.isSnapshotRun {      // screenshot hook: the menu bar panel by itself
+                if Engine.isDemo { AppsModel.shared.load(); QuickClean.shared.lookIfStale() }
+                SystemStats.shared.start()
+                let host = NSHostingView(rootView: PanelView(open: { _ in }, updates: {}))
+                w.contentView = host; size = host.fittingSize
+                w.styleMask = [.borderless]; w.backgroundColor = .clear; w.isOpaque = false
+            }
             w.setContentSize(size)
-            w.minSize = NSSize(width: 700, height: 560)
+            if env["WISP_PANEL"] == nil { w.minSize = NSSize(width: 940, height: 620) }
             w.center()
+            // Remembers the size and place the user gave it, but never in screenshot runs.
+            if !Engine.isSnapshotRun { w.setFrameAutosaveName("WispMain") }
             w.delegate = self
             window = w
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         // The first scan waits until the window is first shown, so a login launch stays quiet.
-        if !scanned && !Engine.isDemo { scanned = true; Engine.shared.scan() }
+        if !scanned && !Engine.isDemo { scanned = true; OtherCopies.whenAlone { Engine.shared.scan() } }
+    }
+
+    /// Apps dropped on the Dock icon.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first(where: { $0.pathExtension == "app" }) else { return }
+        showWindow(tab: .apps)
+        AppsModel.shared.show(path: url.path)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -108,6 +129,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !flag { showWindow() }
         return true
     }
+    /// Quitting in the middle of an uninstall would leave half an app, so that is finished first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard AppsModel.shared.isWorking else { return .terminateNow }
+        let check = Timer(timeInterval: 0.3, repeats: true) { t in
+            if !AppsModel.shared.isWorking { t.invalidate(); NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        RunLoop.main.add(check, forMode: .common)
+        return .terminateLater
+    }
     func applicationWillTerminate(_ notification: Notification) { Engine.shared.stopAll() }
 
     @objc private func preferencesChanged() { updateStatusBar() }
@@ -116,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let wanted = AppSettings.showMenuBarIcon && !Engine.isSnapshotRun
         if wanted && statusBar == nil { statusBar = StatusBar(app: self) }
         if !wanted { statusBar?.remove(); statusBar = nil }
+        statusBar?.redraw()
     }
 
     // MARK: Menus

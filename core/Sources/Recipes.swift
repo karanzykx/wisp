@@ -10,8 +10,6 @@ struct Recipe {
     var paths: [String] = []        // may contain "~" and "*"
     var identifiers: [String] = []  // quit and launchctl ids
     var packages: [String] = []     // pkgutil ids, which Homebrew treats as patterns
-    var uninstallPaths: [String] = []   // what a plain `brew uninstall` deletes, beyond the app
-    var needsAdmin = false              // `brew uninstall` would ask for a password
 
     /// True when the recipe names this bundle identifier, so it is about this app and not a namesake.
     func mentions(_ bundleID: String) -> Bool {
@@ -76,21 +74,8 @@ struct RecipeBook {
         return (value as? [Any])?.compactMap { $0 as? String } ?? []
     }
 
-    private static func absorb(_ stanza: [String: Any], into recipe: inout Recipe, uninstall: Bool) {
+    private static func absorb(_ stanza: [String: Any], into recipe: inout Recipe) {
         for (rawKey, value) in stanza {
-            if uninstall {
-                switch rawKey.trimmingCharacters(in: CharacterSet(charactersIn: ":")) {
-                case "pkgutil", "kext", "script", "early_script": recipe.needsAdmin = true
-                case "delete", "trash":
-                    for path in strings(value) where !path.hasSuffix(".app") {
-                        recipe.uninstallPaths.append(path)
-                        if path.hasPrefix("/Library/") || path.hasPrefix("/usr/") || path.hasPrefix("/private/") {
-                            recipe.needsAdmin = true
-                        }
-                    }
-                default: break
-                }
-            }
             switch rawKey.trimmingCharacters(in: CharacterSet(charactersIn: ":")) {
             // "rmdir" is left out on purpose: those are shared parent folders that
             // Homebrew removes only when they are empty.
@@ -133,11 +118,9 @@ struct RecipeBook {
                         if let list = part as? [Any] { arguments += list } else { arguments.append(part) }
                     }
                     recipe.apps += appNames(arguments)
-                } else if kind == ":pkg" {
-                    recipe.needsAdmin = true
                 } else if kind == ":uninstall" || kind == ":zap" {
                     for part in artifact.dropFirst() {
-                        if let stanza = part as? [String: Any] { absorb(stanza, into: &recipe, uninstall: kind == ":uninstall") }
+                        if let stanza = part as? [String: Any] { absorb(stanza, into: &recipe) }
                     }
                 }
             }
@@ -152,11 +135,8 @@ struct RecipeBook {
         for artifact in artifacts {
             if let app = artifact["app"] as? [Any] { recipe.apps += appNames(app) }
             for key in ["uninstall", "zap"] {
-                for stanza in artifact[key] as? [[String: Any]] ?? [] {
-                    absorb(stanza, into: &recipe, uninstall: key == "uninstall")
-                }
+                for stanza in artifact[key] as? [[String: Any]] ?? [] { absorb(stanza, into: &recipe) }
             }
-            if artifact["pkg"] != nil { recipe.needsAdmin = true }
         }
         return recipe
     }

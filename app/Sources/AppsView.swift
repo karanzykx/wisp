@@ -1,383 +1,460 @@
-// The Apps tab: what is installed, how it got there and which files belong to it.
-// Scanning lives in core/ (read-only), removal in remove/ (Trash only).
+// The Apps page: pick an app on the left, press Uninstall on the right.
 
 import SwiftUI
 import AppKit
-
-enum AppSort: String, CaseIterable { case size = "Size", used = "Last used", name = "Name" }
-enum AppFilter: String, CaseIterable {
-    case all = "All", idle = "Idle 90+ days", homebrew = "Homebrew", appStore = "App Store", package = "Installer", direct = "Direct"
-}
-
-final class AppsModel: ObservableObject {
-    static let shared = AppsModel()
-
-    @Published var apps: [AppRecord] = []
-    @Published var scanning = false
-    @Published var progress = 0.0
-    @Published var recipesAvailable = true
-    @Published var query = ""
-    @Published var sort: AppSort = .size
-    @Published var filter: AppFilter = .all
-    @Published var expanded: String?
-    @Published var session: UninstallSession?
-    @Published var journals: [Journal] = []
-    private var loaded = false
-    private var measured = Set<String>()
-
-    var visible: [AppRecord] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let list = apps.filter { a in
-            if !q.isEmpty && !a.name.lowercased().contains(q) && !a.bundleID.lowercased().contains(q) { return false }
-            switch filter {
-            case .all: return true
-            case .idle: return a.isIdle()
-            case .homebrew: return a.source == .homebrew
-            case .appStore: return a.source == .appStore
-            case .package: return a.source == .package
-            case .direct: return a.source == .direct
-            }
-        }
-        switch sort {
-        case .size: return list.sorted { $0.totalKB > $1.totalKB }
-        case .name: return list.sorted { $0.name.lowercased() < $1.name.lowercased() }
-        case .used: return list.sorted { AppsModel.date($0.lastUsed) < AppsModel.date($1.lastUsed) }
-        }
-    }
-
-    /// Oldest first; "unknown" goes last because it says nothing about age.
-    private static func date(_ u: LastUsed) -> Date {
-        switch u {
-        case .used(let d), .activity(let d): return d
-        case .running: return Date.distantFuture.addingTimeInterval(-1)
-        case .unknown: return Date.distantFuture
-        }
-    }
-
-    func load(force: Bool = false) {
-        if Engine.isDemo { if apps.isEmpty { apps = AppsModel.sample() }; loaded = true; applyTestHooks(); return }
-        if force { session = nil }
-        guard !scanning, force || !loaded else { return }
-        scanning = true; progress = 0
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.path })
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = AppScanner.scan(ScanEnvironment(), running: running, progress: { done, total in
-                DispatchQueue.main.async { self.progress = total > 0 ? Double(done) / Double(total) : 0 }
-            })
-            DispatchQueue.main.async {
-                self.apps = result.apps
-                self.recipesAvailable = result.recipesAvailable
-                self.measured = []
-                self.expanded = nil
-                self.scanning = false
-                self.loaded = true
-                self.applyTestHooks()
-            }
-        }
-    }
-
-    private func applyTestHooks() {
-        let env = ProcessInfo.processInfo.environment
-        if expanded == nil, env["WISP_EXPAND"] != nil { expanded = visible.first?.id }
-        if Engine.isDemo, session == nil, let stage = env["WISP_SHEET"], let app = visible.first {
-            session = UninstallSession(app: app, demoStage: stage)
-        }
-    }
-
-    func uninstall(_ app: AppRecord) { session = UninstallSession(app: app) }
-
-    func loadJournals() {
-        if Engine.isDemo {
-            journals = [Journal(id: "demo", appName: "Clip Converter", date: Date().addingTimeInterval(-4 * 86_400), cask: nil,
-                                entries: [JournalEntry(original: "/Applications/Clip Converter.app", trashed: "", isApp: true)])]
-            return
-        }
-        journals = Executor.journals(env: RemovalEnvironment()).filter { !$0.restored }
-    }
-
-    func putBack(_ journal: Journal) {
-        guard !Engine.isDemo, !Engine.isSnapshotRun else { return }
-        let outcome = Executor.restore(journal, env: RemovalEnvironment())
-        var text = outcome.problems.isEmpty ? "Put back \(journal.appName)." : (outcome.problems.first ?? "")
-        if let cask = journal.cask { text += " Reinstall the app with: brew install --cask \(cask)" }
-        Engine.shared.showToast(text)
-        loadJournals()
-        load(force: true)
-    }
-
-    /// Opening a row also measures its containers, which macOS may ask permission for.
-    func toggle(_ app: AppRecord) {
-        expanded = expanded == app.id ? nil : app.id
-        guard expanded == app.id, !Engine.isDemo, app.hasUnmeasured, !measured.contains(app.id) else { return }
-        measured.insert(app.id)
-        DispatchQueue.global(qos: .userInitiated).async {
-            let full = AppScanner.measureAll(app)
-            DispatchQueue.main.async {
-                if let i = self.apps.firstIndex(where: { $0.id == full.id }) { self.apps[i] = full }
-            }
-        }
-    }
-
-    /// Invented apps for screenshots, so nothing from this Mac is ever shown in them.
-    static func sample() -> [AppRecord] {
-        let home = NSHomeDirectory()
-        let day: TimeInterval = 86_400
-        func app(_ name: String, _ id: String, _ source: InstallSource, _ appKB: Double, _ used: LastUsed,
-                 _ files: [(String, MatchTier, FileKind, Double, String, [String])] = []) -> AppRecord {
-            var a = AppRecord(path: "/Applications/\(name).app", name: name, bundleID: id, version: "1.0")
-            a.source = source; a.appKB = appKB; a.lastUsed = used
-            a.matches = files.map { f in
-                FileMatch(path: f.0.hasPrefix("/") ? f.0 : home + "/" + f.0, tier: f.1, kind: f.2, reason: f.4,
-                          sharedWith: f.5, kb: f.3)
-            }
-            return a
-        }
-        var studio = app("Pixel Studio", "com.example.pixelstudio", .homebrew, 1_900_000, .used(Date().addingTimeInterval(-140 * day)), [
-            ("Library/Application Support/com.example.pixelstudio", .certain, .data, 2_400_000, "Named after the bundle ID com.example.pixelstudio", []),
-            ("Library/Caches/com.example.pixelstudio", .certain, .cache, 860_000, "Named after the bundle ID com.example.pixelstudio", []),
-            ("Library/Preferences/com.example.pixelstudio.plist", .certain, .settings, 24, "Named after the bundle ID com.example.pixelstudio", []),
-            ("Library/Group Containers/EXAMPLE123.com.example.shared", .strong, .data, 120_000,
-             "The app is signed to use the group EXAMPLE123.com.example.shared", ["Vector Studio"]),
-            ("Library/Logs/Pixel Studio", .possible, .logs, 3_100, "Has the same name as the app", [])
-        ])
-        studio.sourceDetail = "pixel-studio"
-        var vpn = app("Tunnel VPN", "net.example.tunnel", .package, 210_000, .running)
-        vpn.systemExtensions = ["net.example.tunnel.extension"]
-        vpn.uninstallers = ["/Applications/Tunnel VPN.app/Contents/Resources/uninstall.sh"]
-        return [
-            studio,
-            app("Code Forge", "dev.example.codeforge", .direct, 2_600_000, .running),
-            app("Vector Studio", "com.example.vectorstudio", .appStore, 940_000, .used(Date().addingTimeInterval(-3 * day))),
-            app("Meeting Room", "com.example.meetingroom", .package, 610_000, .activity(Date().addingTimeInterval(-47 * day))),
-            vpn,
-            app("Clip Converter", "org.example.clipconverter", .direct, 180_000, .used(Date().addingTimeInterval(-210 * day))),
-            app("Quick Notes", "app.example.quicknotes", .appStore, 42_000, .unknown)
-        ]
-    }
-}
-
-struct SourceStyle {
-    static func color(_ s: InstallSource) -> Color {
-        switch s {
-        case .homebrew: return Theme.warn
-        case .appStore: return Theme.accentA
-        case .package: return Theme.accentB
-        case .system: return Theme.faint
-        default: return Theme.dim
-        }
-    }
-}
 
 struct AppsView: View {
     @ObservedObject var m = AppsModel.shared
 
     var body: some View {
-        Group {
-            if let session = m.session { UninstallView(m: m, s: session) } else { list }
+        HStack(spacing: 0) {
+            list.frame(width: 372)
+            Rectangle().fill(Theme.stroke).frame(width: 1)
+            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { m.load() }
     }
 
+    // MARK: List
+
     private var list: some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Apps").font(.system(size: 22, weight: .semibold, design: .rounded)).foregroundColor(.white)
-                    Text(summary).font(.system(size: 12, design: .rounded)).foregroundColor(Theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Apps").font(ui(26, .semibold)).foregroundColor(.white)
                 Spacer()
-                Button("Rescan") { m.load(force: true) }.buttonStyle(SoftButtonStyle()).disabled(m.scanning)
-            }
-            .padding(.horizontal, 30).padding(.top, 14)
+                Button(action: { m.load(force: true) }) { Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold)) }
+                    .buttonStyle(PlainButtonStyle()).foregroundColor(Theme.dim).disabled(m.scanning || m.isWorking).help("Look again")
+            }.padding(.top, 34)
 
-            if !m.scanning {
-                HStack(spacing: 10) {
+            Choice(options: AppFilter.allCases.map { ($0, title($0)) }, selection: Binding(get: { m.filter }, set: { m.filter = $0; m.checked = []; m.leave() }))
+                .padding(.top, 14)
+
+            if m.filter != .leftovers {
+                HStack(spacing: 8) {
                     HStack(spacing: 7) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundColor(Theme.faint)
-                        TextField("Search apps", text: $m.query).textFieldStyle(PlainTextFieldStyle())
-                            .font(.system(size: 12, design: .rounded))
+                        Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundColor(Theme.faint)
+                        TextField("Search", text: $m.query).textFieldStyle(PlainTextFieldStyle()).font(ui(13))
                     }
-                    .padding(.horizontal, 11).padding(.vertical, 7)
-                    .background(Capsule().fill(Color.white.opacity(0.07)))
-                    Picker("Show", selection: $m.filter) {
-                        ForEach(AppFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.frame(width: 175)
-                    Picker("Sort", selection: $m.sort) {
-                        ForEach(AppSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.frame(width: 140)
-                }
-                .font(.system(size: 12, design: .rounded))
-                .padding(.horizontal, 30)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.07)))
+                    Menu { ForEach(AppSort.allCases, id: \.self) { s in Button(s.rawValue) { m.sort = s } } } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
+                    .menuStyle(BorderlessButtonMenuStyle()).frame(width: 42).help(m.sort.rawValue)
+                }.padding(.top, 10)
             }
 
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    if m.scanning {
-                        VStack(spacing: 12) {
-                            Spinner(size: 22)
-                            Text("Looking at your apps… \(Int(m.progress * 100))%")
-                                .font(.system(size: 12, design: .rounded)).foregroundColor(Theme.dim)
-                        }.padding(40)
-                    } else if m.visible.isEmpty {
-                        Card { Text("No apps match.").font(.system(size: 12, design: .rounded))
-                            .foregroundColor(Theme.dim).frame(maxWidth: .infinity).padding(24) }
-                    } else {
-                        ForEach(m.visible) { app in AppRow(m: m, app: app) }
+            if m.scanning && m.apps.isEmpty {
+                VStack(spacing: 12) {
+                    Spacer(); Spinner(size: 22)
+                    Text("Looking at your apps… \(Int(m.progress * 100))%").font(ui(13)).foregroundColor(Theme.dim); Spacer()
+                }.frame(maxWidth: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        if m.filter == .leftovers {
+                            ForEach(m.unlisted) { LeftCard(m: m, journal: $0).padding(.bottom, 8) }
+                            ForEach(m.leftovers) { LeftoverRow(m: m, item: $0) }
+                        }
+                        else { ForEach(m.visible) { AppRow(m: m, app: $0) } }
+                    }.padding(.vertical, 10)
+                    if m.filter == .leftovers ? m.leftovers.isEmpty && m.unlisted.isEmpty : m.visible.isEmpty {
+                        Text(m.filter == .leftovers ? "Nothing left behind by old apps." : m.filter == .idle ? "You use everything you have." : "No app with that name.")
+                            .font(ui(13)).foregroundColor(Theme.dim).padding(.top, 40)
                     }
                 }
-                .padding(.horizontal, 30).padding(.bottom, 8)
             }
-            .id(m.scanning)      // a finished scan starts at the top of the list
+        }
+        .padding(.leading, 20).padding(.trailing, 12)
+    }
 
-            HStack(spacing: 6) {
-                Image(systemName: "lock.shield").font(.system(size: 11))
-                Text("Nothing is removed until you review it. Removed files go to the Trash and can be put back.")
-                    .font(.system(size: 11, design: .rounded))
-            }
-            .foregroundColor(Theme.faint)
-            .padding(.bottom, 14)
+    private func title(_ f: AppFilter) -> String {
+        switch f {
+        case .all: return "All" + (m.apps.isEmpty ? "" : " \(m.apps.count)")
+        case .idle: return f.rawValue + (m.idleApps.isEmpty ? "" : " \(m.idleApps.count)")
+        case .leftovers:
+            let n = m.leftovers.count + m.unlisted.count
+            return f.rawValue + (n == 0 ? "" : " \(n)")
         }
     }
 
-    private var summary: String {
-        if m.scanning || m.apps.isEmpty { return "What is installed, how it got there, and which files belong to it." }
-        let total = m.apps.reduce(0) { $0 + $1.totalKB }
-        var text = "\(m.apps.count) apps using \(Fmt.size(total)). Open one to see every file and why it matched."
-        if !m.recipesAvailable { text += " Homebrew recipes were not found, so fewer files may be matched." }
-        return text
+    // MARK: Right side
+
+    @ViewBuilder private var detail: some View {
+        switch m.stage {
+        case .working(let text):
+            VStack(spacing: 14) { Spinner(size: 30); Text(text).font(ui(15, .medium)).foregroundColor(.white) }
+        case .done(let outcomes): DonePane(m: m, outcomes: outcomes)
+        case .idle:
+            if m.filter == .leftovers { LeftoversPane(m: m) }
+            else if !m.checked.isEmpty { ManyPane(m: m) }
+            else if let app = m.current, let plan = m.plan { AppPane(m: m, app: app, plan: plan) }
+            else { EmptyPane(m: m) }
+        }
     }
 }
 
-struct AppRow: View {
+// MARK: - Rows
+
+private struct AppRow: View {
     @ObservedObject var m: AppsModel
     let app: AppRecord
-    private var open: Bool { m.expanded == app.id }
+    @State private var hover = false
 
-    /// Removal will need a step from the user, so say so before they start.
-    private var needsStep: Bool {
-        guard !Engine.isDemo else { return false }
-        switch Planner.route(for: app) {
-        case .finder, .terminal: return true
-        default: return false
-        }
-    }
-
-    private static let day: DateFormatter = {
-        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .none; return f
-    }()
-
-    private var usedText: String {
+    private static let relative: RelativeDateTimeFormatter = { let f = RelativeDateTimeFormatter(); f.unitsStyle = .full; return f }()
+    static func used(_ app: AppRecord, open: Bool) -> String {
+        if open { return "Open now" }
         switch app.lastUsed {
-        case .running: return "Running now"
-        case .used(let d): return "Last used \(AppRow.day.string(from: d))"
-        case .activity(let d): return "Files changed \(AppRow.day.string(from: d))"
+        case .running: return "Used today"
+        case .used(let d), .activity(let d):
+            return Date().timeIntervalSince(d) < 86_400 ? "Used today" : "Used " + relative.localizedString(for: d, relativeTo: Date())
         case .unknown: return "Last use unknown"
         }
     }
 
     var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 0) {
-                Button(action: { withAnimation(.easeInOut(duration: 0.18)) { m.toggle(app) } }) {
-                    HStack(spacing: 12) {
-                        icon.frame(width: 32, height: 32)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(app.name).font(.system(size: 13, weight: .semibold, design: .rounded))
-                                    .foregroundColor(.white).lineLimit(1)
-                                Badge(text: app.source.label, color: SourceStyle.color(app.source))
-                                if app.isIdle() { Badge(text: "Idle", color: Theme.warn) }
-                                if !app.uninstallers.isEmpty { Badge(text: "Own uninstaller", color: Theme.accentA) }
-                                if !app.systemExtensions.isEmpty { Badge(text: "System extension", color: Theme.bad) }
-                                else if needsStep { Badge(text: "Needs your help", color: Theme.warn) }
-                            }
-                            Text(usedText).font(.system(size: 10, design: .rounded)).foregroundColor(Theme.faint)
-                        }
-                        Spacer(minLength: 8)
-                        Text(Fmt.size(app.totalKB)).font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundColor(.white.opacity(0.9))
-                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundColor(Theme.faint)
-                            .rotationEffect(.degrees(open ? 90 : 0))
+        let on = m.checked.contains(app.id), chosen = m.checked.isEmpty && m.selected == app.id
+        HStack(spacing: 10) {
+            Button(action: { m.toggleChecked(app) }) { Check(on: on, size: 17) }.buttonStyle(PlainButtonStyle())
+                .opacity(on || hover || !m.checked.isEmpty ? 1 : 0.35).help("Tick several apps to remove them together")
+            Button(action: { if m.checked.isEmpty { m.select(app) } else { m.toggleChecked(app) } }) {
+                HStack(spacing: 11) {
+                    AppIcon(path: app.path, size: 34)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(app.name).font(ui(14, .medium)).foregroundColor(.white).lineLimit(1)
+                        Text(AppRow.used(app, open: m.isOpen(app))).font(ui(12)).foregroundColor(app.isIdle() ? Theme.warn : Theme.faint).lineLimit(1)
                     }
-                    .padding(12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PlainButtonStyle())
-
-                if open { detail }
-            }
+                    Spacer(minLength: 6)
+                    Text(Fmt.size(app.totalKB)).font(ui(13)).foregroundColor(Theme.dim)
+                }.contentShape(Rectangle())
+            }.buttonStyle(PlainButtonStyle())
         }
-    }
-
-    private var icon: some View {
-        Group {
-            if !Engine.isDemo, FileManager.default.fileExists(atPath: app.path) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable()
-            } else {
-                Image(systemName: "app.fill").font(.system(size: 26)).foregroundColor(Theme.accentB)
-            }
-        }
-    }
-
-    private var detail: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(app.removalAdvice).font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundColor(.white.opacity(0.8)).fixedSize(horizontal: false, vertical: true)
-                Text("\(app.bundleID)  ·  app \(Fmt.size(app.appKB))  ·  other files \(Fmt.size(app.filesKB))\(app.hasUnmeasured ? " (still measuring or not readable)" : "")")
-                    .font(.system(size: 10, design: .rounded)).foregroundColor(Theme.faint)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-                Spacer(minLength: 0)
-                if app.source != .system && app.bundleID != Planner.ownBundleID {
-                    Button("Uninstall…") { m.uninstall(app) }.buttonStyle(SoftButtonStyle())
-                }
-            }
-            .padding(.horizontal, 16).padding(.bottom, 8)
-
-            if app.matches.isEmpty && app.source != .system {
-                Text("No files outside the app were found.").font(.system(size: 11, design: .rounded))
-                    .foregroundColor(Theme.dim).padding(.horizontal, 16).padding(.bottom, 10)
-            }
-            ForEach(app.matches) { match in MatchRow(match: match) }
-        }
-        .padding(.bottom, 6)
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(chosen || on ? 0.12 : hover ? 0.05 : 0)))
+        .onHover { hover = $0 }
     }
 }
 
-struct MatchRow: View {
-    let match: FileMatch
+private struct LeftoverRow: View {
+    @ObservedObject var m: AppsModel
+    let item: Leftover
+    var body: some View {
+        let on = m.checkedLeftovers.contains(item.id)
+        Button(action: { if on { m.checkedLeftovers.remove(item.id) } else { m.checkedLeftovers.insert(item.id) } }) {
+            HStack(spacing: 11) {
+                Check(on: on, size: 17)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.name).font(ui(14, .medium)).foregroundColor(.white).lineLimit(1)
+                    Text(item.id).font(ui(12)).foregroundColor(Theme.faint).lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text(Fmt.size(item.kb)).font(ui(13)).foregroundColor(Theme.dim)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+        }.buttonStyle(PlainButtonStyle())
+    }
+}
 
-    private var tierColor: Color {
-        switch match.tier {
-        case .certain: return Theme.good
-        case .strong: return Theme.accentA
-        case .possible: return Theme.warn
+// MARK: - One app
+
+private struct Pane<Content: View>: View {
+    let content: Content
+    init(@ViewBuilder _ content: () -> Content) { self.content = content() }
+    var body: some View {
+        GeometryReader { g in
+            ScrollView {
+                VStack(spacing: 0) { content }
+                    .frame(maxWidth: 420).padding(.horizontal, 28).padding(.vertical, 34)
+                    .frame(maxWidth: .infinity, minHeight: g.size.height)
+            }
         }
+    }
+}
+
+private struct AppPane: View {
+    @ObservedObject var m: AppsModel
+    let app: AppRecord
+    let plan: UninstallPlan
+    @State private var files = ProcessInfo.processInfo.environment["WISP_EXPAND"] != nil
+
+    private var dataKB: Double {
+        app.matches.filter { $0.sharedWith.isEmpty && ($0.kind == .data || $0.kind == .settings) && $0.tier >= .strong }.reduce(0) { $0 + ($1.kb ?? 0) }
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Badge(text: match.tier.label, color: tierColor).frame(width: 66, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Fmt.pretty(match.path)).font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundColor(.white.opacity(0.9)).lineLimit(1).truncationMode(.middle)
-                Text("\(match.kind.label). \(match.reason).").font(.system(size: 10, design: .rounded))
-                    .foregroundColor(Theme.faint).fixedSize(horizontal: false, vertical: true)
-                if !match.sharedWith.isEmpty {
-                    Text("Also used by \(match.sharedWith.joined(separator: ", "))")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded)).foregroundColor(Theme.warn)
+        Pane {
+            AppIcon(path: app.path, size: 88)
+            Text(app.name).font(ui(24, .semibold)).foregroundColor(.white).multilineTextAlignment(.center).padding(.top, 14)
+            Text(AppRow.used(app, open: m.isOpen(app)) + (app.version.isEmpty ? "" : "  ·  Version \(app.version)"))
+                .font(ui(13)).foregroundColor(Theme.dim).padding(.top, 3)
+
+            if let why = plan.blockedReason {
+                Text(why).font(ui(14)).foregroundColor(.white.opacity(0.85)).multilineTextAlignment(.center).padding(.top, 24)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Button(action: { m.uninstall([app]) }) { Text("Uninstall") }
+                    .buttonStyle(PrimaryButtonStyle(tint: Theme.danger, wide: true)).padding(.top, 24)
+                Text("\(Fmt.size(plan.totalKB)) goes to the Trash. You can put it back.")
+                    .font(ui(13)).foregroundColor(Theme.dim).multilineTextAlignment(.center).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
+
+                if let text = m.message {
+                    Text(text).font(ui(13, .medium)).foregroundColor(Theme.warn).padding(.top, 10)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    if m.isOpen(app) { Remark(symbol: "power", text: "It is open. Wisp closes it first.") }
+                    if !app.systemExtensions.isEmpty { Remark(symbol: "puzzlepiece.extension", text: "It added an extension to macOS. Finder may ask you to confirm.") }
+                    else if plan.needsPassword { Remark(symbol: "lock", text: "Finder may ask for your password once.") }
+                    if !Access.hasFullDisk && plan.going.contains(where: { Executor.isPrivateFolder($0.id) }) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Remark(symbol: "lock", text: "Its private folder stays. macOS only lets Wisp move it with Full Disk Access.")
+                            Button("Turn on Full Disk Access") { Consent.shared.showAccess(for: app.name) }.buttonStyle(LinkButtonStyle()).padding(.leading, 24)
+                        }
+                    } else if app.hasUnmeasured && !m.measuring && !Engine.isDemo {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Remark(symbol: "eye.slash", text: "It has a private folder. Wisp has not looked inside, so its size is not counted.")
+                            Button("Look inside") { m.lookInside(app) }.buttonStyle(LinkButtonStyle()).padding(.leading, 24)
+                        }
+                    }
+                    if let caution = plan.caution { Remark(symbol: "exclamationmark.triangle.fill", text: caution, color: Theme.warn) }
+                }.padding(.top, m.isOpen(app) || plan.needsFinder || app.hasUnmeasured || plan.caution != nil || plan.going.contains(where: { Executor.isPrivateFolder($0.id) }) ? 22 : 0)
+
+                if dataKB > 0 || plan.keepData {
+                    Card {
+                        Button(action: { m.setKeepData(!plan.keepData) }) {
+                            HStack(alignment: .top, spacing: 12) {
+                                Check(on: plan.keepData)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Keep its settings and data").font(ui(14, .medium)).foregroundColor(.white)
+                                    Text(plan.keepData ? "\(Planner.precious(app) ?? "They stay on your Mac.") \(Fmt.size(dataKB)) stays."
+                                         : "Tick this if you plan to install it again.")
+                                        .font(ui(12)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 0)
+                            }.padding(14).contentShape(Rectangle())
+                        }.buttonStyle(PlainButtonStyle())
+                    }.padding(.top, 20)
+                }
+
+                Button(files ? "Hide the files" : "Show the \(plan.going.count + 1) things that go") { withAnimation(.easeInOut(duration: 0.18)) { files.toggle() } }
+                    .buttonStyle(LinkButtonStyle()).padding(.top, 18)
+                if files { fileList.padding(.top, 10) }
+            }
+        }
+    }
+
+    private var fileList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            group("Goes to the Trash", [nil] + plan.going.map(Optional.some))
+            group("Might not belong to this app, tick to include", plan.items.filter { $0.placement == .optional }.map(Optional.some))
+            group("Stays", plan.items.filter { if case .kept = $0.placement { return true }; return false }.map(Optional.some))
+        }
+    }
+
+    @ViewBuilder private func group(_ title: String, _ items: [PlanItem?]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(ui(12, .semibold)).foregroundColor(Theme.dim)
+                Card {
+                    VStack(spacing: 0) {
+                        ForEach(items.indices, id: \.self) { i in
+                            if let item = items[i] { FileLine(m: m, item: item) }
+                            else { line(app.path, "The app", app.appKB, tick: nil) }
+                        }
+                    }.padding(.vertical, 5)
                 }
             }
-            Spacer(minLength: 8)
-            if let kb = match.kb {
-                Text(Fmt.size(kb)).font(.system(size: 11, weight: .medium, design: .rounded)).foregroundColor(Theme.dim)
-            }
-            Button(action: { Engine.shared.reveal(match.path) }) { Image(systemName: "magnifyingglass") }
-                .buttonStyle(PlainButtonStyle()).foregroundColor(Theme.dim).help("Show in Finder")
         }
-        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+}
+
+private func line(_ path: String, _ text: String, _ kb: Double?, tick: AnyView?) -> some View {
+    HStack(spacing: 10) {
+        if let tick = tick { tick }
+        VStack(alignment: .leading, spacing: 1) {
+            Text(Fmt.pretty(path)).font(ui(12)).foregroundColor(.white.opacity(0.9)).lineLimit(1).truncationMode(.middle)
+            Text(text).font(ui(12)).foregroundColor(Theme.faint).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer(minLength: 6)
+        if let kb = kb { Text(Fmt.size(kb)).font(ui(12, .medium)).foregroundColor(Theme.dim) }
+        Button(action: { Engine.shared.reveal(path) }) { Image(systemName: "magnifyingglass").font(.system(size: 11)) }
+            .buttonStyle(PlainButtonStyle()).foregroundColor(Theme.dim).help("Show in Finder")
+    }.padding(.horizontal, 12).padding(.vertical, 5)
+}
+
+private struct FileLine: View {
+    @ObservedObject var m: AppsModel
+    let item: PlanItem
+    var body: some View {
+        let tickable = item.placement == .remove || item.placement == .optional
+        line(item.match.path, text, item.match.kb, tick: tickable ? AnyView(
+            Button(action: { m.toggleFile(item.id) }) { Check(on: item.placement == .remove, size: 16) }.buttonStyle(PlainButtonStyle())) : nil)
+    }
+    private var text: String {
+        if case .kept(let why) = item.placement { return why }
+        return item.match.kind.label + ". " + item.match.reason + "."
+    }
+}
+
+// MARK: - Several apps, leftovers, results
+
+private struct ManyPane: View {
+    @ObservedObject var m: AppsModel
+    var body: some View {
+        let apps = m.checkedApps, plans = apps.map(m.makePlan)
+        Pane {
+            HStack(spacing: -14) { ForEach(apps.prefix(5)) { AppIcon(path: $0.path, size: 64) } }
+            Text("\(apps.count) app\(apps.count == 1 ? "" : "s") selected").font(ui(24, .semibold)).foregroundColor(.white).padding(.top, 16)
+            Text(apps.map { $0.name }.joined(separator: ", ")).font(ui(13)).foregroundColor(Theme.dim).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+            Button(action: { m.uninstall(apps) }) { Text("Uninstall \(apps.count == 1 ? apps[0].name : "\(apps.count) apps")") }
+                .buttonStyle(PrimaryButtonStyle(tint: Theme.danger, wide: true)).padding(.top, 24)
+            Text("\(Fmt.size(plans.reduce(0) { $0 + $1.totalKB })) goes to the Trash. You can put them back.")
+                .font(ui(13)).foregroundColor(Theme.dim).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+            if let text = m.message { Text(text).font(ui(13, .medium)).foregroundColor(Theme.warn).padding(.top, 10) }
+            VStack(alignment: .leading, spacing: 10) {
+                if apps.contains(where: m.isOpen) { Remark(symbol: "power", text: "Open ones are closed first.") }
+                if plans.contains(where: { $0.needsPassword }) { Remark(symbol: "lock", text: "Finder may ask for your password once.") }
+                let kept = plans.filter { $0.keepData }.map { $0.app.name }
+                if !kept.isEmpty { Remark(symbol: "tray.full", text: "The data of \(kept.joined(separator: ", ")) stays, because it may be hard to replace.") }
+            }.padding(.top, 22)
+            Button("Clear selection") { m.checked = [] }.buttonStyle(LinkButtonStyle()).padding(.top, 20)
+        }
+    }
+}
+
+private struct LeftoversPane: View {
+    @ObservedObject var m: AppsModel
+    var body: some View {
+        let chosen = m.leftovers.filter { m.checkedLeftovers.contains($0.id) }
+        Pane {
+            Image(systemName: m.leftovers.isEmpty ? "checkmark.circle" : "shippingbox").font(.system(size: 48, weight: .light)).foregroundColor(m.leftovers.isEmpty ? Theme.good : Theme.accentA)
+            Text(m.leftovers.isEmpty ? "No leftovers" : "Left behind by old apps").font(ui(24, .semibold)).foregroundColor(.white).padding(.top, 16)
+            Text(m.leftovers.isEmpty ? "Apps you removed earlier did not leave anything Wisp can be sure about."
+                 : "These apps are gone, but their files are still here.")
+                .font(ui(13)).foregroundColor(Theme.dim).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            if !m.leftovers.isEmpty {
+                Button(action: { m.removeLeftovers() }) { Text("Remove \(Fmt.size(chosen.reduce(0) { $0 + $1.kb }))") }
+                    .buttonStyle(PrimaryButtonStyle(tint: Theme.danger, wide: true)).disabled(chosen.isEmpty).padding(.top, 24)
+                Text("They go to the Trash, so you can put them back.").font(ui(13)).foregroundColor(Theme.dim).padding(.top, 10)
+                if !Access.hasFullDisk && chosen.contains(where: { $0.files.contains { Executor.isPrivateFolder($0.path) } }) {
+                    Remark(symbol: "lock", text: "Some are private folders. macOS only lets Wisp move those with Full Disk Access.").padding(.top, 20)
+                    Button("Turn on Full Disk Access") { Consent.shared.showAccess(for: "These leftovers") }.buttonStyle(LinkButtonStyle()).padding(.top, 6)
+                }
+            }
+        }
+    }
+}
+
+private struct DonePane: View {
+    @ObservedObject var m: AppsModel
+    let outcomes: [Outcome]
+    var body: some View {
+        let done = outcomes.filter { $0.report != nil }
+        let problems = outcomes.compactMap { o in o.problem.map { (o.name, $0) } }
+        let left = done.flatMap { $0.report!.left }
+        let notes = done.flatMap { $0.report!.notes }
+        let ids = done.compactMap { $0.report!.journalID }
+        Pane {
+            Image(systemName: done.isEmpty ? "exclamationmark.circle" : "checkmark.circle.fill").font(.system(size: 60, weight: .light))
+                .foregroundColor(done.isEmpty ? Theme.warn : Theme.good)
+            Text(done.isEmpty ? "Nothing was removed" : done.count == 1 ? (done[0].path == "leftovers" ? "Leftovers removed" : "\(done[0].name) is gone") : "\(done.count) apps are gone")
+                .font(ui(24, .semibold)).foregroundColor(.white).multilineTextAlignment(.center).padding(.top, 16)
+            if !done.isEmpty {
+                Text("\(Fmt.size(done.reduce(0) { $0 + $1.report!.movedKB })) moved to the Trash. Empty the Trash to get the space back.")
+                    .font(ui(13)).foregroundColor(Theme.dim).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(problems.indices, id: \.self) { i in Remark(symbol: "exclamationmark.triangle.fill", text: "\(problems[i].0): \(problems[i].1)", color: Theme.warn) }
+                ForEach(notes, id: \.self) { Remark(symbol: "info.circle", text: $0) }
+            }.padding(.top, 18)
+            if !left.isEmpty, let j = m.unfinished.first(where: { ids.contains($0.id) }) { LeftCard(m: m, journal: j).padding(.top, 14) }
+            HStack(spacing: 10) {
+                if !ids.isEmpty {
+                    Button("Put back") { m.putBack(Executor.journals(env: RemovalEnvironment()).filter { ids.contains($0.id) }) }.buttonStyle(SoftButtonStyle())
+                }
+                Button("Done") { m.leave() }.buttonStyle(SoftButtonStyle())
+            }.padding(.top, 20)
+        }
+    }
+}
+
+private struct EmptyPane: View {
+    @ObservedObject var m: AppsModel
+    var body: some View {
+        Pane {
+            Image(systemName: "hand.point.left").font(.system(size: 40, weight: .light)).foregroundColor(Theme.accentA)
+            Text("Pick an app to remove").font(ui(22, .semibold)).foregroundColor(.white).padding(.top, 16)
+            Text("Or drop one anywhere on this window. Wisp takes its hidden files with it.")
+                .font(ui(13)).foregroundColor(Theme.dim).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            VStack(spacing: 10) {
+                if !m.idleApps.isEmpty {
+                    tip("moon.zzz", "\(m.idleApps.count) app\(m.idleApps.count == 1 ? "" : "s") not opened for 3 months", "\(Fmt.size(m.idleApps.reduce(0) { $0 + $1.totalKB })) in all") { m.filter = .idle }
+                }
+                if !m.leftovers.isEmpty {
+                    tip("shippingbox", "Leftovers of \(m.leftovers.count) removed app\(m.leftovers.count == 1 ? "" : "s")", "\(Fmt.size(m.leftovers.reduce(0) { $0 + $1.kb })) in all") { m.filter = .leftovers }
+                }
+            }.padding(.top, 26)
+            if !Access.hasFullDisk { AccessCard(why: "to remove everything an app stored").padding(.top, 14) }
+        }
+    }
+
+    private func tip(_ symbol: String, _ title: String, _ text: String, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) {
+            Card {
+                HStack(spacing: 12) {
+                    Image(systemName: symbol).font(.system(size: 17)).foregroundColor(Theme.accentA).frame(width: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).font(ui(14, .medium)).foregroundColor(.white)
+                        Text(text).font(ui(12)).foregroundColor(Theme.dim)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundColor(Theme.faint)
+                }.padding(14).contentShape(Rectangle())
+            }
+        }.buttonStyle(PlainButtonStyle())
+    }
+}
+
+/// Files that should have gone and are still there, with what can be done about it.
+struct LeftCard: View {
+    @ObservedObject var m: AppsModel
+    let journal: Journal
+    @State private var open = false
+    var body: some View {
+        let left = journal.left ?? []
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundColor(Theme.warn)
+                Text("\(journal.appName): \(left.count) file\(left.count == 1 ? "" : "s") still here").font(ui(13, .semibold)).foregroundColor(.white)
+                Spacer(minLength: 0)
+            }
+            let sameReason = Set(left.map { $0.reason }).count == 1 && left.count > 1
+            ForEach(open ? left : Array(left.prefix(4))) { file in
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(Fmt.pretty(file.path)).font(ui(12)).foregroundColor(.white.opacity(0.9)).lineLimit(1).truncationMode(.middle)
+                        if !sameReason { Text(file.reason).font(ui(12)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    Spacer(minLength: 4)
+                    Button(action: { Engine.shared.reveal(file.path) }) { Image(systemName: "magnifyingglass").font(.system(size: 11)) }
+                        .buttonStyle(PlainButtonStyle()).foregroundColor(Theme.dim).help("Show in Finder")
+                }
+            }
+            if left.count > 4 && !open { Button("Show all \(left.count)") { withAnimation { open = true } }.buttonStyle(LinkButtonStyle()) }
+            if sameReason { Text(left[0].reason).font(ui(12)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: 14) {
+                if !Access.hasFullDisk && Executor.waitsForAccess(journal) {
+                    Button("Turn on Full Disk Access") { Consent.shared.showAccess(for: journal.appName) }.buttonStyle(SoftButtonStyle())
+                } else {
+                    Button("Try again") { m.retry(journal) }.buttonStyle(SoftButtonStyle()).disabled(m.isWorking)
+                }
+                Spacer(minLength: 0)
+                Button("Leave it") { m.leaveBehind(journal) }.buttonStyle(LinkButtonStyle())
+            }
+        }
+        .padding(13)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.warn.opacity(0.09)))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Theme.warn.opacity(0.28), lineWidth: 1))
     }
 }
