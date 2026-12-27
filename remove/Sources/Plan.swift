@@ -1,33 +1,19 @@
-// Works out, before anything happens, how an app would be removed, what goes,
-// what stays and what could go wrong. This file only reads.
+// Works out, before anything happens, how an app would be removed, what goes and
+// what stays. This file only reads.
 
 import Foundation
 
 public enum AppRoute: Equatable {
-    case trash                       // Wisp moves the app to the Trash
-    case homebrew(String)            // Wisp runs `brew uninstall --cask`
-    case finder(String)              // the user deletes it in Finder, with the reason
-    case terminal(String, String)    // the user runs a command, with the reason
-    case blocked(String)             // cannot be removed from here
-}
-
-public enum Severity: Int, Comparable {
-    case note = 0, careful = 1, stop = 2
-    public static func < (a: Severity, b: Severity) -> Bool { a.rawValue < b.rawValue }
-}
-
-public struct Warning: Identifiable {
-    public let severity: Severity
-    public let title: String
-    public let detail: String
-    public var id: String { title }
+    case move                // Wisp moves the app to the Trash itself
+    case finder              // Finder does it, because macOS protects the app or it has a system extension
+    case blocked(String)     // cannot be removed from here
 }
 
 public enum Placement: Equatable {
-    case remove          // ticked
-    case optional        // can be ticked
+    case remove          // goes to the Trash
+    case optional        // could belong to the app; only goes if ticked
     case kept(String)    // stays, and why
-    case admin           // needs a password: the user does it
+    case admin           // goes to the Trash, but macOS protects it, so Finder does it
 }
 
 public struct PlanItem: Identifiable {
@@ -36,27 +22,32 @@ public struct PlanItem: Identifiable {
     public var id: String { match.path }
 }
 
-public struct UninstallPlan {
+public struct UninstallPlan: Identifiable {
     public let app: AppRecord
-    public let includeData: Bool
+    public let keepData: Bool
     public var route: AppRoute
     public var items: [PlanItem]
-    public var warnings: [Warning]
+    public var links: [String]           // command line links that point into the app
+    public var adminLinks: [String] = [] // the ones that need the password to move
+    public var caskRecord: String?       // Homebrew's note that the app is installed
+    public var appProtected = false
+    public var caution: String?          // the one thing worth reading before you agree
 
-    public var running: Bool
-    /// Nothing may start while this is true.
-    public var isBlocked: Bool { running || warnings.contains { $0.severity == .stop } }
-    public var needsAcknowledgement: Bool { warnings.contains { $0.severity == .careful } }
-    public var selected: [PlanItem] { items.filter { $0.placement == .remove } }
-    public var selectedKB: Double {
-        let paths = selected.map { $0.id }
-        let files = selected.filter { item in !paths.contains { item.id.hasPrefix($0 + "/") } }
+    public var id: String { app.id }
+    public var blockedReason: String? { if case .blocked(let why) = route { return why }; return nil }
+    public var adminItems: [PlanItem] { items.filter { $0.placement == .admin } }
+    /// Finder may ask for a password: the app or one of its parts belongs to the system.
+    public var needsPassword: Bool { appProtected || !adminItems.isEmpty || !adminLinks.isEmpty }
+    /// The app has to go through Finder, together with its other protected parts.
+    public var needsFinder: Bool { route == .finder || needsPassword }
+    public var going: [PlanItem] { items.filter { $0.placement == .remove || $0.placement == .admin } }
+    public var totalKB: Double {
+        let paths = going.map { $0.id }
+        return app.appKB + going.filter { item in !paths.contains { item.id.hasPrefix($0 + "/") } }
             .reduce(0) { $0 + ($1.match.kb ?? 0) }
-        if case .blocked = route { return files }
-        return files + app.appKB
     }
 
-    /// Ticks or unticks an item. Kept and password-protected items cannot be ticked.
+    /// Ticks or unticks an item. Kept and password-protected items cannot be changed.
     public mutating func toggle(_ path: String) {
         guard let i = items.firstIndex(where: { $0.id == path }) else { return }
         if items[i].placement == .remove { items[i].placement = .optional }
@@ -82,114 +73,102 @@ public enum Planner {
     }
 
     public static func route(for app: AppRecord, movable: (String) -> Bool = Planner.canMove) -> AppRoute {
-        if app.source == .system { return .blocked("It is part of macOS.") }
-        if app.bundleID == ownBundleID {
-            return .blocked("Wisp cannot remove itself while it is running. Use brew uninstall --zap --cask wisp, or drag it to the Trash.")
-        }
-        if app.source == .setapp { return .blocked("Setapp manages this app. Remove it from Setapp.") }
-        if app.source == .steam { return .blocked("Steam manages this app. Uninstall it from Steam.") }
-        if !app.systemExtensions.isEmpty {
-            return .finder("It has a system extension. Only deleting it in Finder lets macOS switch the extension off.")
-        }
-        if app.source == .homebrew && !app.sourceDetail.isEmpty {
-            if app.caskNeedsAdmin {
-                return .terminal("brew uninstall --cask \(app.sourceDetail)", "Homebrew needs your password to remove it.")
-            }
-            return .homebrew(app.sourceDetail)
-        }
-        if !movable(app.path) {
-            return .finder(app.source == .appStore ? "App Store apps are protected. Finder will ask for your password."
-                                                   : "It is protected. Finder will ask for your password.")
-        }
-        return .trash
+        if app.source == .system { return .blocked("It is part of macOS and cannot be removed.") }
+        if app.bundleID == ownBundleID { return .blocked("This is the app you are using. To remove it, quit it and drag it to the Trash.") }
+        if app.source == .setapp { return .blocked("Setapp manages this app. Remove it in Setapp.") }
+        if app.source == .steam { return .blocked("Steam manages this game. Uninstall it in Steam.") }
+        return app.systemExtensions.isEmpty && movable(app.path) ? .move : .finder
     }
 
-    public static func plan(for app: AppRecord, includeData: Bool, running: Bool, env: ScanEnvironment,
+    private static let databases = ["docker", "orbstack", "postgres", "mysql", "mariadb", "mongodb", "redis", "mamp",
+                                    "dbngin", "utmapp", "virtualbox", "parallels", "vmware"]
+    private static let vaults = ["1password", "agilebits", "bitwarden", "keepass", "dashlane", "lastpass",
+                                 "enpass", "proton.pass", "authy"]
+
+    /// Data that would hurt to lose. For these apps the data stays unless the user says otherwise.
+    public static func precious(_ app: AppRecord) -> String? {
+        let id = app.bundleID.lowercased()
+        if vaults.contains(where: id.contains) { return "It may hold your passwords or sign-in codes." }
+        if databases.contains(where: id.contains) { return "It may hold databases or virtual machines." }
+        if app.handlesWebLinks { return "It holds your bookmarks, saved passwords and sign-ins." }
+        return nil
+    }
+
+    public static func plan(for app: AppRecord, keepData: Bool? = nil, env: ScanEnvironment,
                             movable: (String) -> Bool = Planner.canMove) -> UninstallPlan {
+        let keep = keepData ?? (precious(app) != nil)
         let route = PathRules(env: env).isKept(app.path)
-            ? .blocked("It is on your never-touch list (keep.txt).") : Planner.route(for: app, movable: movable)
+            ? .blocked("It is on your never-touch list, in Preferences.") : Planner.route(for: app, movable: movable)
         let items: [PlanItem] = app.matches.map { match in
             let placement: Placement
             if !match.sharedWith.isEmpty {
                 placement = .kept("Also used by \(match.sharedWith.joined(separator: ", "))")
-            } else if (match.kind == .data || match.kind == .settings) && !includeData {
-                placement = .kept("Your data")
+            } else if (match.kind == .data || match.kind == .settings) && keep {
+                placement = .kept("Your settings and data")
             } else if !movable(match.path) {
                 placement = match.tier >= .strong ? .admin : .kept("Only the name matches, and it is protected")
-            } else if match.removedByDefault || (includeData && match.tier >= .strong) {
+            } else if match.removedByDefault || (!keep && match.tier >= .strong) {
                 placement = .remove
             } else {
                 placement = .optional
             }
             return PlanItem(match: match, placement: placement)
         }
-        let warnings = warnings(for: app, route: route, items: items, includeData: includeData)
-        return UninstallPlan(app: app, includeData: includeData, route: route, items: items,
-                             warnings: warnings.sorted { $0.severity > $1.severity }, running: running)
+
+        var caution: String?
+        if !keep, let why = precious(app) {
+            caution = "\(why) That goes to the Trash too, unless you keep it."
+        } else if !app.webApps.isEmpty {
+            caution = "Web apps made with it will stop working: \(app.webApps.joined(separator: ", "))."
+        }
+        let record = caskRecord(for: app, env: env)
+        let links = links(into: app, record: record, env: env)
+        return UninstallPlan(app: app, keepData: keep, route: route, items: items, links: links,
+                             adminLinks: links.filter { !movable($0) }, caskRecord: record,
+                             appProtected: !movable(app.path), caution: caution)
     }
 
-    private static let holdsDatabases = ["docker", "orbstack", "postgres", "mysql", "mariadb", "mongodb", "redis", "mamp",
-                                         "dbngin", "utmapp", "virtualbox", "parallels", "vmware"]
-    private static let holdsPasswords = ["1password", "agilebits", "bitwarden", "keepass", "dashlane", "lastpass",
-                                         "enpass", "proton.pass", "authy"]
+    // MARK: Homebrew bookkeeping
 
-    private static func warnings(for app: AppRecord, route: AppRoute, items: [PlanItem], includeData: Bool) -> [Warning] {
-        var list: [Warning] = []
-        func add(_ severity: Severity, _ title: String, _ detail: String) {
-            list.append(Warning(severity: severity, title: title, detail: detail))
-        }
-        if case .blocked(let why) = route { add(.stop, "This app cannot be removed here", why); return list }
+    static let prefixes = ["/opt/homebrew", "/usr/local"]
+    static let linkFolders = ["bin", "sbin", "share/man/man1", "share/zsh/site-functions", "etc/bash_completion.d",
+                              "share/fish/vendor_completions.d"]
 
-        let id = app.bundleID.lowercased()
-        if !app.webApps.isEmpty {
-            add(.careful, "Web apps made with it will stop working", app.webApps.joined(separator: ", ") + ".")
+    /// The Caskroom folder is how Homebrew remembers the app. Moving it with the app keeps `brew list` right.
+    static func caskRecord(for app: AppRecord, env: ScanEnvironment) -> String? {
+        guard app.source == .homebrew, isToken(app.sourceDetail) else { return nil }
+        return prefixes.map { env.system($0 + "/Caskroom/" + app.sourceDetail) }.first(where: Discovery.isRealDirectory)
+    }
+
+    static func isToken(_ s: String) -> Bool {
+        !s.hasPrefix("-") && !s.hasPrefix(".") && s.range(of: "^[A-Za-z0-9@+._-]+$", options: .regularExpression) != nil
+    }
+
+    static func isLinkFolder(_ folder: String, env: ScanEnvironment) -> Bool {
+        prefixes.contains { p in linkFolders.contains { env.system(p + "/" + $0) == folder } }
+    }
+
+    /// Where a link points, or nil when it is not a link.
+    static func destination(of path: String) -> String? {
+        guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else { return nil }
+        if target.hasPrefix("/") { return target }
+        return URL(fileURLWithPath: target, relativeTo: URL(fileURLWithPath: path).deletingLastPathComponent()).standardized.path
+    }
+
+    static func pointsInto(_ path: String, app: AppRecord, record: String?) -> Bool {
+        guard let target = destination(of: path) else { return false }
+        return target.hasPrefix(app.path + "/") || (record.map { target.hasPrefix($0 + "/") } ?? false)
+    }
+
+    private static func links(into app: AppRecord, record: String?, env: ScanEnvironment) -> [String] {
+        var found: [String] = []
+        for prefix in prefixes {
+            for folder in linkFolders {
+                let base = env.system(prefix + "/" + folder)
+                for name in ((try? FileManager.default.contentsOfDirectory(atPath: base)) ?? []).sorted()
+                where pointsInto(base + "/" + name, app: app, record: record) { found.append(base + "/" + name) }
+            }
         }
-        if !app.uninstallers.isEmpty {
-            add(.careful, "It has its own uninstaller",
-                "Run that first. It knows about parts that cannot be found from outside.")
-        }
-        if !app.systemExtensions.isEmpty {
-            add(.careful, "It installed a system extension",
-                "macOS sometimes keeps an extension after the app is gone. Wisp checks and tells you.")
-        }
-        if includeData && app.handlesWebLinks {
-            add(.careful, "This removes your browser profile",
-                "Bookmarks, saved passwords, passkeys, history and sign-ins for this browser go with it. Sync or export them first.")
-        }
-        if includeData && holdsDatabases.contains(where: id.contains) {
-            add(.careful, "Its data may include databases or virtual machines",
-                "Back up anything you need. Containers, volumes and databases can live in these folders.")
-        }
-        if includeData && holdsPasswords.contains(where: id.contains) {
-            add(.careful, "Its data may include your passwords or sign-in codes",
-                "Make sure you can reach your vault from somewhere else before removing it.")
-        }
-        if includeData && items.contains(where: { $0.placement == .remove && $0.match.kind == .data }) {
-            add(.careful, "Your data is included", "Check the list. Anything you created in this app may be in these folders.")
-        }
-        switch route {
-        case .homebrew(let token):
-            var detail = "Homebrew deletes the app itself rather than moving it to the Trash. Get it back with brew install --cask \(token)."
-            if !app.caskDeletes.isEmpty { detail += " It also deletes: \(app.caskDeletes.joined(separator: ", "))." }
-            add(app.caskDeletes.isEmpty ? .note : .careful, "Homebrew removes this app", detail)
-        case .terminal(_, let why): add(.careful, "One step is yours: Terminal", why)
-        case .finder(let why): add(.careful, "One step is yours: Finder", why)
-        default: break
-        }
-        if app.source == .package {
-            add(.careful, "It was set up by an installer", "Some parts may need your password. They are listed separately.")
-        }
-        if case .used(let date) = app.lastUsed, Date().timeIntervalSince(date) < 7 * 86400 {
-            add(.careful, "You used it this week", "Make sure this is the app you meant.")
-        }
-        let admin = items.filter { $0.placement == .admin }.count
-        if admin > 0 {
-            add(.careful, "\(admin) item\(admin == 1 ? " needs" : "s need") your password",
-                "Wisp never asks for it. You get the commands to run afterwards.")
-        }
-        if items.contains(where: { !$0.match.sharedWith.isEmpty }) {
-            add(.note, "Shared files stay", "Other software uses them.")
-        }
-        return list
+        return found
     }
 }

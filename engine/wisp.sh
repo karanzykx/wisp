@@ -75,7 +75,7 @@ if [[ "${1:-}" == "apps" ]]; then
 fi
 
 # ── Options ──────────────────────────────────────────────────────────────────
-VERSION="0.2.0"
+VERSION="0.3.0"
 DRY_RUN=false; ASSUME_YES=false; SYSTEM=false; MAINT=false; LOG_DAYS=7
 APP_MODE=false; NO_REPORT=false; SELF_TEST=false; ONLY=""; INSIGHTS=false; LIST_TARGETS=false; DEP_DAYS=90
 
@@ -318,8 +318,9 @@ guard_path() {
 
 # Snapshot of every file currently open by your processes, and running apps.
 LSOF_SNAP="$(mktemp "${TMPDIR:-/tmp}/wisp_lsof.XXXXXX")"
+LSOF_PIDS="$(mktemp "${TMPDIR:-/tmp}/wisp_pids.XXXXXX")"     # the same files, each with the process holding it
 LOCK_DIR="${TMPDIR:-/tmp}/wisp.lock"; HAVE_LOCK=false
-cleanup() { rm -f "$LSOF_SNAP"; $HAVE_LOCK && rm -rf "$LOCK_DIR"; return 0; }
+cleanup() { rm -f "$LSOF_SNAP" "$LSOF_PIDS"; $HAVE_LOCK && rm -rf "$LOCK_DIR"; return 0; }
 trap cleanup EXIT
 trap 'echo; warn "Interrupted. Anything already removed was regenerable."; emit ERROR interrupted; exit 130' INT TERM HUP
 
@@ -337,7 +338,9 @@ acquire_lock() {   # one run at a time
 RUNNING_IDS=""; RUNNING_NAMES=""
 
 snapshot_activity() {
-  lsof -n -P -Fn 2>/dev/null | grep '^n/' | sort -u >"$LSOF_SNAP" 2>/dev/null || true
+  lsof -n -P -Fpn 2>/dev/null | awk '/^p/ {pid = substr($0, 2)} /^n\// {print pid "\t" substr($0, 2)}' |
+    sort -u >"$LSOF_PIDS" 2>/dev/null || true
+  cut -f2- "$LSOF_PIDS" 2>/dev/null | sed 's/^/n/' | sort -u >"$LSOF_SNAP" 2>/dev/null || true
   local apps; apps="$(lsappinfo list 2>/dev/null || true)"
   RUNNING_IDS="$(printf '%s\n' "$apps" | sed -n 's/.*bundleID="\([^"]*\)".*/\1/p' | sort -u)"
   RUNNING_NAMES="$(printf '%s\n' "$apps" | sed -n 's/^ *[0-9]*) "\(.*\)" ASN:.*/\1/p' | sort -u)"
@@ -396,6 +399,12 @@ run_cmd() {   # run_cmd <cmd> [args…]
 }
 
 want() { case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+wanted() {   # wanted <id>…: false only when --only leaves out every one of them, so their search can be skipped
+  local id
+  [[ -z "$ONLY" ]] && return 0
+  for id in "$@"; do want "$id" && return 0; done
+  return 1
+}
 
 confirm() {   # confirm <prompt> <default y|n>   (category = CAT_ID)
   local prompt="$1" def="${2:-n}" ans hint="[y/N]"
@@ -416,11 +425,22 @@ MIN_KB=512    # ignore crumbs smaller than this
 
 reset_list() { S_PATHS=(); S_KB=(); S_TOTAL=0; S_BUSY=0; S_BUSY_NAMES=""; }
 
+# Tells the app which open program is holding a cache, so it can offer to quit it first.
+held() {   # held <path> <bundle id or app name, if known>
+  local p="${1%/}" kb pids
+  $APP_MODE && $DRY_RUN || return 0
+  [[ -e "$p" && ! -L "$p" ]] && guard_path "$p" || return 0
+  kb=$(size_kb "$p"); (( kb >= MIN_KB )) || return 0
+  pids="$(grep -F $'\t'"$p/" "$LSOF_PIDS" 2>/dev/null | cut -f1 | sort -u | head -n 8 | tr '\n' ' ')"
+  emit HELD "$CAT_ID" "$kb" "$p" "$2" "${pids% }" "$CAT_TITLE" "$CAT_RISK"
+}
+
 add() {   # add <path>: queue for deletion if it exists, is allowed and idle
   local p="${1%/}" kb
+  wanted "$CAT_ID" || return 0
   [[ -e "$p" && ! -L "$p" ]] || return 0
   guard_path "$p" || return 0
-  if in_use "$p"; then S_BUSY=$(( S_BUSY + 1 )); return 0; fi
+  if in_use "$p"; then S_BUSY=$(( S_BUSY + 1 )); held "$p" ""; return 0; fi
   kb=$(size_kb "$p")
   (( kb >= MIN_KB )) || return 0
   S_PATHS+=("$p"); S_KB+=("$kb"); S_TOTAL=$(( S_TOTAL + kb ))
@@ -713,7 +733,7 @@ for d in "$HOME/Library/Caches"/*/; do
   [[ -d "$d" ]] || continue
   d="${d%/}"; base="${d##*/}"
   b="$(browser_bundle "$base")"; [[ -n "$b" ]] || continue
-  if bundle_running "$b" || app_running "$base"; then busy_add "$(friendly "$base")"; continue; fi
+  if bundle_running "$b" || app_running "$base"; then busy_add "$(friendly "$base")"; held "$d" "$b"; continue; fi
   add "$d"
 done
 offer "Clear browser caches?" y
@@ -741,7 +761,7 @@ for d in "$HOME/Library/Caches"/*/; do
   d="${d%/}"; base="${d##*/}"
   cache_skip "$base" && continue
   [[ -n "$(browser_bundle "$base")" ]] && continue
-  if app_running "$base"; then S_BUSY=$(( S_BUSY + 1 )); continue; fi   # cache folder names are not app names
+  if app_running "$base"; then S_BUSY=$(( S_BUSY + 1 )); held "$d" "$base"; continue; fi   # cache folder names are not app names
   add "$d"
 done
 offer "Clear these app caches?" y
@@ -756,9 +776,10 @@ for d in "$HOME/Library/Application Support"/*/; do
   d="${d%/}"
   [[ -n "$(browser_bundle "${d##*/}")" ]] && continue          # browsers are handled (and protected) elsewhere
   [[ -d "$d/Code Cache" || -d "$d/GPUCache" ]] || continue     # Chromium signature
-  if in_use "$d" || app_running "${d##*/}"; then busy_add "${d##*/}"; continue; fi
+  busy=false
+  if in_use "$d" || app_running "${d##*/}"; then busy_add "${d##*/}"; busy=true; fi
   for sub in Cache "Code Cache" GPUCache CachedData DawnCache DawnGraphiteCache DawnWebGPUCache ShaderCache GrShaderCache logs; do
-    add "$d/$sub"
+    if $busy; then held "$d/$sub" "${d##*/}"; else add "$d/$sub"; fi
   done
 done
 offer "Clear these Electron caches?" y
@@ -767,7 +788,7 @@ offer "Clear these Electron caches?" y
 step "Logs & crash reports older than ${LOG_DAYS} days"
 cat_begin logs "Old logs & crash reports" safe doc.text \
   "Log files older than ${LOG_DAYS} days. Recent logs stay in case you need them."
-if [[ -d "$HOME/Library/Logs" ]]; then
+if wanted logs && [[ -d "$HOME/Library/Logs" ]]; then
   kb=$(old_files_kb "$HOME/Library/Logs" "$LOG_DAYS")
   if (( kb >= MIN_KB )); then
     info "$(printf '%10s' "$(human "$kb")")  ~/Library/Logs (old files only; recent logs kept)"
@@ -800,7 +821,11 @@ if [[ -d "$HOME/Library/Developer/Xcode" || -d "$HOME/Library/Developer/CoreSimu
     "DerivedData and simulator caches. Your next build is a full rebuild. Archives are never touched."
   if bundle_running com.apple.dt.Xcode; then
     warn "Xcode is running. Quit it to clean DerivedData."; busy_add "Xcode"
-    emit BUSY "$S_BUSY_NAMES"; reset_list
+    emit BUSY "$S_BUSY_NAMES"
+    for d in "$HOME/Library/Developer/Xcode/DerivedData"/*/ "$HOME/Library/Developer/CoreSimulator/Caches"/*/; do
+      [[ -d "$d" ]] && held "$d" com.apple.dt.Xcode
+    done
+    reset_list
   else
     for d in "$HOME/Library/Developer/Xcode/DerivedData"/*/; do [[ -d "$d" ]] && add "$d"; done
     for d in "$HOME/Library/Developer/CoreSimulator/Caches"/*/; do [[ -d "$d" ]] && add "$d"; done
@@ -814,7 +839,8 @@ if [[ -d "$HOME/Library/Developer/Xcode" || -d "$HOME/Library/Developer/CoreSimu
   done
   offer "Delete DeviceSupport symbols?" n
 
-  if xcode-select -p >/dev/null 2>&1 && xcrun --find simctl >/dev/null 2>&1; then
+  if wanted simulators && xcode-select -p >/dev/null 2>&1 && xcrun --find simctl >/dev/null 2>&1 &&
+     xcrun simctl list devices unavailable 2>/dev/null | grep -c '(.*-.*-.*)' >/dev/null; then
     cat_begin simulators "Unavailable simulators" safe cube \
       "Simulators whose runtime is no longer installed."
     emit_cat -1 y
@@ -849,7 +875,7 @@ add "$HOME/.gradle/daemon"
 add "$HOME/.gradle/notifications"
 offer "Clear these package caches? (re-downloaded when needed)" y
 
-if have pnpm; then
+if have pnpm && wanted pnpm; then
   cat_begin pnpm "pnpm store" safe shippingbox "Removes only packages that no project references any more."
   emit_cat -1 y
   if confirm "Run 'pnpm store prune'? (removes only packages no project references)" y; then
@@ -886,7 +912,7 @@ offer "Delete these package downloads? (projects need an install step again)" n
 
 # ── 8 · Homebrew ─────────────────────────────────────────────────────────────
 step "Homebrew"
-if have brew; then
+if have brew && wanted brew brewauto; then
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1
   bc="$(brew --cache 2>/dev/null || true)"; bkb=0
   [[ -n "$bc" && -d "$bc" ]] && bkb=$(size_kb "$bc")
@@ -909,12 +935,12 @@ if have brew; then
     fi
   fi
 else
-  note "Homebrew not installed, skipped"
+  note "Homebrew skipped"
 fi
 
 # ── 9 · Docker ───────────────────────────────────────────────────────────────
 step "Docker"
-if have docker && docker info >/dev/null 2>&1; then
+if have docker && wanted docker && docker info >/dev/null 2>&1; then
   docker system df 2>/dev/null | while IFS= read -r l; do info "$l"; done
   note "Volumes, containers and tagged images are NEVER touched (volumes hold your databases)."
   cat_begin docker "Docker leftovers" safe cube \
@@ -945,7 +971,7 @@ if [[ -f "$HOME/.config/wisp/roots.txt" ]]; then   # extra project folders you c
     [[ -n "$line" && -d "$line" && "$line" == "$HOME"/* ]] && ROOTS+=("$line")
   done <"$HOME/.config/wisp/roots.txt"
 fi
-if (( ${#ROOTS[@]} > 0 )); then
+if (( ${#ROOTS[@]} > 0 )) && wanted projdeps; then
   while IFS= read -r d; do
     [[ -n "$d" ]] || continue
     dep_ok "$d" || continue
@@ -1000,7 +1026,9 @@ empty_trash() {   # empty_trash <kb freed if it works>
   fi
 }
 
-if trash_items=$(ls -A "$HOME/.Trash" 2>/dev/null); then
+if ! wanted trash; then
+  note "not requested"
+elif trash_items=$(ls -A "$HOME/.Trash" 2>/dev/null); then
   if [[ -z "$trash_items" ]]; then
     note "Trash is empty"
   else

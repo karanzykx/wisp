@@ -66,6 +66,8 @@ tab-separated. The app ignores every other line.
 | `CAT` | id, title, risk, size_kb, default, sf_symbol, description | A category with something to clean. `size_kb` is `-1` when it runs a command instead of deleting listed files |
 | `ITEM` | id, size_kb, path | One folder inside the most recent category |
 | `BUSY` | names | Apps that were open, so their caches were skipped |
+| `HELD` | id, size_kb, path, app id or name, process ids, title, risk | One skipped cache and what is holding it |
+| `FAIL` | id, message | A category that could not be cleaned |
 | `CATDONE` | id, freed_kb | A category finished |
 | `RESULT` | `dry` or `done`, freed_kb, free_before_kb, free_after_kb | The run finished |
 | `ERROR` | `busy` or `interrupted` | The run stopped |
@@ -111,17 +113,25 @@ cask list format is read too, and without either the scan still works with fewer
 
 ## An uninstall, step by step
 
-1. `Planner` decides the route (Trash, Homebrew, Finder, Terminal or not possible), sorts each file into remove, optional,
-   stays or needs a password, and collects the warnings.
-2. `Executor` removes the app by that route. For a Finder or Terminal route it waits until the app is really gone.
-3. Ticked files move to the Trash. Each move is written to `~/Library/Application Support/Wisp/Uninstalls/`.
-4. The result is checked and anything left is reported, with commands where a password is needed.
+1. `Planner` sorts each file into remove, optional or stays, and decides how the app goes: moved directly, or by Finder.
+2. The app lists the steps and asks, unless you chose not to be asked.
+3. `Quitter` closes the app and its helpers.
+4. `Executor` removes the app first and the files after it. Everything Finder has to move goes in one request.
+5. Each move is written to `~/Library/Application Support/Wisp/Uninstalls/`, together with anything that is still there and
+   why. `retry` works from that record, so it also works after a restart.
+
+## The menu bar panel
+
+`StatusBar` draws the icon and opens a borderless panel. `SystemStats` reads processor, memory and network counters from the
+kernel every 1.5 seconds and stops when the panel closes. `SpaceWatch` notes free space about once an hour and app sizes about once a
+day at background priority, and compares the newest look with one from about two days ago. The clean button runs the same engine
+as the window, limited to the quick categories.
 
 ## Repository layout
 
 ```
 engine/wisp.sh        the cleaner: CLI, guard, categories, --self-test
-app/Sources/          SwiftUI app (Engine.swift talks to the script, Views.swift is the UI)
+app/Sources/          SwiftUI app (Engine.swift talks to the script, Shell.swift is the window)
 core/Sources/         the read-only Apps scanner
 remove/Sources/       the uninstaller: planning, warnings, Trash and undo
 update/Sources/       the updater: release check, signature and install
@@ -130,6 +140,7 @@ scripts/build.sh      builds dist/Wisp.app and dist/Wisp.dmg (universal, signed 
 scripts/make_icon.swift   draws the app icon
 scripts/update_key.swift, setup-updates.sh   update signing
 tests/e2e.sh          end-to-end tests against a throwaway HOME
+tests/app.sh          what the app decides by itself: asking, disk space story, readings
 tests/apps.sh         scanner and uninstaller tests against a throwaway system
 docs/                 this documentation and the README images
 .github/workflows/    CI and the tag-triggered release
@@ -143,6 +154,8 @@ These environment variables exist for tests and screenshots only.
 |---|---|
 | `WISP_SKIP_TOOLS=1` | Engine ignores `brew`, `docker`, `pnpm` and `mdfind` |
 | `WISP_PANE`, `WISP_UPDATE_DEMO=ask\|available\|ready` | Preferences page, and sample update states with `WISP_DEMO` |
-| `WISP_SHEET=review\|done` | With `WISP_DEMO`, opens the sample uninstall screen; nothing can be removed |
+| `WISP_SHEET=quit\|app\|many\|leftovers\|consent\|access\|done` | With `WISP_DEMO`, opens that state with sample data; nothing can be removed |
+| `WISP_PANEL=1`, `WISP_EXPAND=1` | With `WISP_SNAPSHOT`, captures the menu bar panel, or opens the first list |
+| `WISP_GROUP`, `WISP_NO_ACCESS=1` | With `WISP_DEMO`, opens a group on the Clean page, or shows the Full Disk Access card |
 | `WISP_DEMO=ready\|cleaning\|done` | App shows built-in sample data and never runs the engine |
 | `WISP_SNAPSHOT=/path.png` | App saves a 2x image of its window and quits; the Clean button is disabled |

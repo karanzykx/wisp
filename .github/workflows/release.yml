@@ -34,6 +34,7 @@ jobs:
           /bin/bash tests/e2e.sh
           /bin/bash tests/apps.sh
           /bin/bash tests/update.sh
+          /bin/bash tests/app.sh
 
       - name: Build
         run: scripts/build.sh

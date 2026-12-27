@@ -50,15 +50,36 @@ folders, shared parent folders and everything on your never-touch list are never
 
 **Removal lives in one folder, `remove/`, and follows these rules:**
 
-1. Files go to the Trash and are written down, so they can be put back. There is no permanent delete in that code. The one
-   exception is outside it: for a Homebrew app, `brew uninstall` removes the app itself, and Wisp says so first.
+1. Files go to the Trash and are written down, so they can be put back. There is no permanent delete in that code.
 2. Nothing belonging to an app is touched while the app is still installed or running. If a step fails, the rest waits.
-3. Every path is checked again at the moment it is moved. Links, and folders reached through a link, are refused.
-4. Shared files stay. Settings and data stay unless you choose *Remove everything*.
-5. It never asks for a password. Protected items are listed with the command for you to run.
+3. Every path is checked again at the moment it is moved. Links, and folders reached through a link, are refused. The only
+   links that move are command line links pointing into the app itself.
+4. Files another app uses stay. The data of browsers, password managers and database or virtual machine apps stays unless
+   you choose otherwise.
+5. Wisp never runs anything as administrator and never sees a password. Finder moves what macOS protects.
+6. Whatever could not be moved is written down with the reason and stays listed until it is gone or you say *Leave it*.
 
-`tests/apps.sh` checks these on a throwaway system with a fake Trash and a fake Homebrew. Emptying the Trash, including
-with Wisp's own cleaner, ends the chance to put things back.
+**Protected files.** Apps installed for everyone and apps with a system extension are handed to Finder in
+one request, exactly as if you had dragged them to the Trash. macOS decides whether that needs your password. Wisp then looks at
+the disk to see what really moved, and does not take anyone's word for it.
+
+**Private app folders** (`~/Library/Containers` and `Group Containers`) can only be moved with Full Disk Access. macOS checks which
+app asks, so Finder and a password do not help. Without that access Wisp leaves them, says so and keeps them on its list.
+
+**Asking.** Before an uninstall Wisp lists what it will close and move, and waits. Private app folders are not opened to measure
+them until you say so. Full Disk Access, or *Do not ask me again*, counts as a standing yes. Removing one of your own files from
+the Large Files page always asks.
+
+**What it writes down.** `~/Library/Application Support/Wisp/` holds the uninstall records, the list of what Wisp did and the
+disk space record. They stay on your Mac.
+
+**Closing apps.** Apps are asked to quit the normal way. Wisp forces an app to quit only if you press *Force Quit*.
+
+**Leftovers** must be named after an app identifier, belong to a developer with no other app installed, be unchanged for a
+month, and show a second sign that they came from an app. Files of an app that Wisp removed itself are listed right away.
+
+`tests/apps.sh` checks all of this on a throwaway system with a stand-in Trash and Finder. Emptying the Trash
+ends the chance to put things back.
 
 ## Updates
 
@@ -73,7 +94,7 @@ which checks its own pinned checksum; Wisp only copies the command. `tests/updat
   app. A cache that belongs to either is left alone and listed as skipped.
 - **One clean at a time.** A lock prevents two runs overlapping.
 - **A real dry run.** `--dry-run` turns all three deletion functions into no-ops.
-- **No surprise privileges.** `sudo` is only used when you pass `--system` or `--maintenance` on the command line.
+- **No surprise privileges.** Cleaning uses `sudo` only when you pass `--system` or `--maintenance` on the command line.
 - **Scanning stays in the places it needs.** Cleaning looks only at cache, log and build-output locations, and the
   dependency finder only at your project folders, never Desktop, Documents or Downloads. The app therefore does not trigger
   macOS folder-permission prompts. Two read-only exceptions: **Large Files** uses Spotlight's index and can list big files

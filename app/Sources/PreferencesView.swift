@@ -12,13 +12,8 @@ private enum Links {
     static let issues = repository + "/issues/new/choose"
     static let ideas = repository + "/discussions"
     static let coffee = "https://buymeacoffee.com/zykx"
-    static let fullDiskAccess = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
 
     static func open(_ link: String) { if let url = URL(string: link) { NSWorkspace.shared.open(url) } }
-}
-
-private func rounded(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-    .system(size: size, weight: weight, design: .rounded)
 }
 
 struct PreferencesView: View {
@@ -26,25 +21,22 @@ struct PreferencesView: View {
     @ObservedObject var nav = Navigation.shared
 
     var body: some View {
-        VStack(spacing: 12) {
-            Picker("", selection: $nav.pane) {
-                ForEach(PreferencePane.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(SegmentedPickerStyle()).labelsHidden().frame(width: 380)
-            .padding(.top, 14)
-
-            ScrollView {
-                VStack(spacing: 12) {
+        ScrollView {
+            Page {
+                VStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Preferences").font(ui(26, .semibold)).foregroundColor(.white)
+                        Choice(options: PreferencePane.allCases.map { ($0, $0.rawValue) }, selection: $nav.pane)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 34).padding(.bottom, 4)
                     switch nav.pane {
                     case .general: GeneralPane(e: e)
                     case .cleaning: CleaningPane(e: e)
+                    case .privacy: PrivacyPane()
                     case .updates: UpdatesPane()
                     case .about: AboutPane(e: e)
                     }
-                }
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 30).padding(.bottom, 20)
+                }.padding(.bottom, 24)
             }
         }
         .onAppear { e.reloadConfig(); e.loadVersion() }
@@ -53,14 +45,14 @@ struct PreferencesView: View {
 
 // MARK: - Building blocks
 
-private struct Group2<Content: View>: View {
+struct PreferenceGroup<Content: View>: View {
     let title: String
     let content: Content
     init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(rounded(10, .semibold)).foregroundColor(Theme.faint).padding(.leading, 4)
+            Text(title).font(ui(13, .semibold)).foregroundColor(Theme.dim).padding(.leading, 2)
             Card {
                 VStack(alignment: .leading, spacing: 0) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -70,7 +62,7 @@ private struct Group2<Content: View>: View {
 }
 
 /// Title and explanation on the left, one control on the right.
-private struct Row<Control: View>: View {
+struct PreferenceRow<Control: View>: View {
     let title: String
     let detail: String
     let control: Control
@@ -81,9 +73,9 @@ private struct Row<Control: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(rounded(12, .medium)).foregroundColor(.white)
+                Text(title).font(ui(14, .medium)).foregroundColor(.white)
                 if !detail.isEmpty {
-                    Text(detail).font(rounded(11)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(ui(12)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 8)
@@ -93,12 +85,12 @@ private struct Row<Control: View>: View {
     }
 }
 
-private struct Line: View {
+struct PreferenceLine: View {
     var body: some View { Rectangle().fill(Theme.stroke).frame(height: 1).padding(.leading, 14) }
 }
 
 private func toggle(_ value: Binding<Bool>) -> some View {
-    Toggle("", isOn: value).toggleStyle(SwitchToggleStyle()).labelsHidden()
+    Toggle("", isOn: value).toggleStyle(SwitchToggleStyle(tint: Theme.accentB)).labelsHidden()
 }
 
 // MARK: - General
@@ -108,19 +100,24 @@ private struct GeneralPane: View {
     @State private var icon = AppSettings.showMenuBarIcon
     @State private var keep = AppSettings.keepRunning
     @State private var login = AppSettings.opensAtLogin
+    @State private var space = AppSettings.showFreeSpace
 
     var body: some View {
-        Group2("Menu bar") {
-            Row("Show Wisp in the menu bar", "Free disk space, Quick Clean and updates, one click away.") {
+        PreferenceGroup("Menu bar") {
+            PreferenceRow("Show Wisp in the menu bar", "Your Mac at a glance and a quick clean, one click away.") {
                 toggle(Binding(get: { icon }, set: { icon = $0; AppSettings.showMenuBarIcon = $0 }))
             }
-            Line()
-            Row("Keep running when the window is closed", "Closing the window leaves only the menu bar icon.") {
+            PreferenceLine()
+            PreferenceRow("Keep running when the window is closed", "Closing the window leaves only the menu bar icon.") {
                 toggle(Binding(get: { keep }, set: { keep = $0; AppSettings.keepRunning = $0 })).disabled(!icon)
             }
+            PreferenceLine()
+            PreferenceRow("Show free space next to the icon") {
+                toggle(Binding(get: { space }, set: { space = $0; AppSettings.showFreeSpace = $0 })).disabled(!icon)
+            }
             if AppSettings.canOpenAtLogin {
-                Line()
-                Row("Open at login") {
+                PreferenceLine()
+                PreferenceRow("Open at login") {
                     toggle(Binding(get: { login }, set: { on in
                         guard !Engine.isDemo else { return }
                         do { try AppSettings.setOpensAtLogin(on) }
@@ -130,30 +127,22 @@ private struct GeneralPane: View {
                 }
             }
         }
-        Group2("Permissions") {
-            Row("Full Disk Access (optional)",
-                "Wisp works without it. Granting it lets Wisp measure and remove sandboxed app folders that macOS protects.") {
-                Button("Open Settings") { Links.open(Links.fullDiskAccess) }.buttonStyle(SoftButtonStyle())
-            }
-        }
-        Group2("Good to know") {
-            Row("Cleaning shows a preview first", "Nothing is cleaned until you press Clean or agree to Quick Clean.") { EmptyView() }
-            Line()
-            Row("Uninstalled apps can come back", "Use Put back on the History tab, until you empty the Trash.") { EmptyView() }
-            Line()
-            Row("How Wisp stays safe", "What is never touched, and how every removal is checked.") {
+        PreferenceGroup("Good to know") {
+            PreferenceRow("Uninstalled apps can come back", "Use Put back on the History page, until you empty the Trash.") { EmptyView() }
+            PreferenceLine()
+            PreferenceRow("How Wisp stays safe", "What is never touched, and how every removal is checked.") {
                 Button("Read") { Links.open(Links.safety) }.buttonStyle(SoftButtonStyle())
             }
         }
-        Group2("Help") {
-            Row("Something not right?", "The log folder shows exactly what each clean did.") {
+        PreferenceGroup("Help") {
+            PreferenceRow("Something not right?", "The log folder shows exactly what each clean did.") {
                 HStack(spacing: 8) {
                     Button("Open logs") { e.openLogs() }.buttonStyle(SoftButtonStyle())
                     Button("Report a problem") { Links.open(Links.issues) }.buttonStyle(SoftButtonStyle())
                 }
             }
-            Line()
-            Row("Have an idea?", "Suggestions are welcome.") {
+            PreferenceLine()
+            PreferenceRow("Have an idea?", "Suggestions are welcome.") {
                 Button("Discuss") { Links.open(Links.ideas) }.buttonStyle(SoftButtonStyle())
             }
         }
@@ -167,15 +156,15 @@ private struct CleaningPane: View {
     @State private var keepText = ""
 
     var body: some View {
-        Group2("Never clean or remove these") {
+        PreferenceGroup("Never clean or remove these") {
             Text("Skipped by every clean and uninstall. Add a file, a folder, or an app-folder name such as Cursor.")
-                .font(rounded(11)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                .font(ui(12)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).padding(.vertical, 10)
             ForEach(e.keepEntries, id: \.self) { entry in
-                Line()
+                PreferenceLine()
                 entryRow(entry) { e.removeKeep(entry) }
             }
-            Line()
+            PreferenceLine()
             HStack(spacing: 8) {
                 TextField("Folder name or ~/path", text: $keepText, onCommit: addTyped)
                     .textFieldStyle(RoundedBorderTextFieldStyle()).font(.system(size: 12))
@@ -185,25 +174,25 @@ private struct CleaningPane: View {
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
 
-        Group2("Rules") {
-            Row("Delete logs older than", "Applied the next time you scan.") {
+        PreferenceGroup("Rules") {
+            PreferenceRow("Delete logs older than", "Applied the next time you scan.") {
                 Stepper(value: $e.logDays, in: 1...90) { value("\(e.logDays) days") }
             }
-            Line()
-            Row("Call a project idle after", "Only idle projects have old dependencies offered.") {
+            PreferenceLine()
+            PreferenceRow("Call a project idle after", "Only idle projects have old dependencies offered.") {
                 Stepper(value: $e.depDays, in: 14...365, step: 7) { value("\(e.depDays) days") }
             }
         }
 
-        Group2("Project folders") {
+        PreferenceGroup("Project folders") {
             Text("Common ones such as ~/Projects, ~/Developer and ~/Code are checked already. Desktop, Documents and Downloads never are.")
-                .font(rounded(11)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                .font(ui(12)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).padding(.vertical, 10)
             ForEach(e.rootEntries, id: \.self) { entry in
-                Line()
+                PreferenceLine()
                 entryRow(entry) { e.removeRoot(entry) }
             }
-            Line()
+            PreferenceLine()
             Button("Add folder…") {
                 choose(directoriesOnly: true) { url in
                     if url.path.hasPrefix(NSHomeDirectory() + "/") { e.addRoot(Config.storable(url)) }
@@ -213,8 +202,8 @@ private struct CleaningPane: View {
             .buttonStyle(SoftButtonStyle()).padding(.horizontal, 14).padding(.vertical, 10)
         }
 
-        Group2("Safety check") {
-            Row("Test the safety guards on this Mac", "Documents, keychains, browser logins and passkeys must be refused.") {
+        PreferenceGroup("Safety check") {
+            PreferenceRow("Test the safety guards on this Mac", "Documents, keychains, browser logins and passkeys must be refused.") {
                 Button(e.testState == .running ? "Testing…" : "Run check") { e.runSelfTest() }
                     .buttonStyle(SoftButtonStyle()).disabled(e.testState == .running)
             }
@@ -237,12 +226,12 @@ private struct CleaningPane: View {
     }
 
     private func value(_ text: String) -> some View {
-        Text(text).font(rounded(12, .medium)).foregroundColor(.white.opacity(0.9)).frame(width: 64, alignment: .trailing)
+        Text(text).font(ui(12, .medium)).foregroundColor(.white.opacity(0.9)).frame(width: 64, alignment: .trailing)
     }
 
     private func entryRow(_ text: String, remove: @escaping () -> Void) -> some View {
         HStack {
-            Text(text).font(rounded(12)).foregroundColor(.white.opacity(0.9)).lineLimit(1).truncationMode(.middle)
+            Text(text).font(ui(12)).foregroundColor(.white.opacity(0.9)).lineLimit(1).truncationMode(.middle)
             Spacer()
             Button(action: remove) { Image(systemName: "xmark.circle.fill") }
                 .buttonStyle(PlainButtonStyle()).foregroundColor(Theme.faint).help("Remove")
@@ -289,8 +278,8 @@ private struct UpdatesPane: View {
     }
 
     var body: some View {
-        Group2("This copy") {
-            Row("Wisp \(u.version)", status) {
+        PreferenceGroup("This copy") {
+            PreferenceRow("Wisp \(u.version)", status) {
                 switch u.state {
                 case .available(let r): Button(u.brew != nil ? "Copy command" : "Update now") { u.install(r) }.buttonStyle(SoftButtonStyle())
                 case .ready: Button("Restart now") { u.restart() }.buttonStyle(SoftButtonStyle())
@@ -300,13 +289,13 @@ private struct UpdatesPane: View {
                 default: Button("Check now") { u.check(userInitiated: true) }.buttonStyle(SoftButtonStyle())
                 }
             }
-            Line()
-            Row("Check automatically", "Once a day. Wisp asks GitHub for the latest version and sends nothing about you.") {
+            PreferenceLine()
+            PreferenceRow("Check automatically", "Once a day. Wisp asks GitHub for the latest version and sends nothing about you.") {
                 toggle(Binding(get: { u.automatic == true }, set: { u.allowAutomaticChecks($0) }))
             }
         }
-        Group2("How updates work") {
-            Row(u.brew != nil ? "Installed with Homebrew" : "Downloaded from GitHub",
+        PreferenceGroup("How updates work") {
+            PreferenceRow(u.brew != nil ? "Installed with Homebrew" : "Downloaded from GitHub",
                 u.brew != nil ? "New versions come through Homebrew, so its records stay right. Wisp copies the command for you."
                               : "A download is installed only if it carries the project's signature. You are then asked to restart.") {
                 Button("What's new") { Links.open(Links.changelog) }.buttonStyle(SoftButtonStyle())
@@ -323,18 +312,18 @@ private struct AboutPane: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 84, height: 84)
-            Text("Wisp").font(rounded(22, .semibold)).foregroundColor(.white)
-            Text("Version \(UpdateModel.shared.version)  ·  \(arch)").font(rounded(11)).foregroundColor(Theme.dim)
-            Text("A careful cleaner and uninstaller for developer Macs.").font(rounded(12)).foregroundColor(.white.opacity(0.8))
+            Text("Wisp").font(ui(22, .semibold)).foregroundColor(.white)
+            Text("Version \(UpdateModel.shared.version)  ·  \(arch)").font(ui(12)).foregroundColor(Theme.dim)
+            Text("A careful cleaner and uninstaller for developer Macs.").font(ui(12)).foregroundColor(.white.opacity(0.8))
         }
         .padding(.vertical, 8)
 
-        Group2("Made by") {
-            Row("Karan", "Founder and maintainer of Wisp.") {
+        PreferenceGroup("Made by") {
+            PreferenceRow("Karan", "Founder and maintainer of Wisp.") {
                 Button("GitHub profile") { Links.open(Links.author) }.buttonStyle(SoftButtonStyle())
             }
-            Line()
-            Row("Open source", "Free under the MIT licence. No ads, accounts or tracking.") {
+            PreferenceLine()
+            PreferenceRow("Open source", "Free under the MIT licence. No ads, accounts or tracking.") {
                 HStack(spacing: 8) {
                     Button("Source code") { Links.open(Links.repository) }.buttonStyle(SoftButtonStyle())
                     Button("Licence") { Links.open(Links.license) }.buttonStyle(SoftButtonStyle())
@@ -344,13 +333,13 @@ private struct AboutPane: View {
 
         // One quiet line, here only. No pop-ups and no reminders.
         HStack(spacing: 8) {
-            Text("If Wisp saved you some time, you can").font(rounded(11)).foregroundColor(Theme.faint)
+            Text("If Wisp saved you some time, you can").font(ui(12)).foregroundColor(Theme.faint)
             Button(action: { Links.open(Links.coffee) }) {
                 HStack(spacing: 4) {
                     Image(systemName: "cup.and.saucer")
                     Text("buy me a coffee")
                 }
-                .font(rounded(11, .medium)).foregroundColor(Theme.dim)
+                .font(ui(12, .medium)).foregroundColor(Theme.dim)
             }
             .buttonStyle(PlainButtonStyle()).help(Links.coffee)
         }

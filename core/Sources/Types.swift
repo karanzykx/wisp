@@ -123,8 +123,6 @@ public struct AppRecord: Identifiable {
     public var matches: [FileMatch] = []
     public var handlesWebLinks = false          // a web browser
     public var webApps: [String] = []           // web apps made with it, which stop working without it
-    public var caskNeedsAdmin = false
-    public var caskDeletes: [String] = []       // extra files `brew uninstall` removes
     public var id: String { path }
 
     // Collected during discovery, used for matching.
@@ -141,29 +139,26 @@ public struct AppRecord: Identifiable {
     public var totalKB: Double { appKB + filesKB }
     public var hasUnmeasured: Bool { matches.contains { $0.kb == nil } }
 
-    /// Idle only when a real usage date is old and nothing suggests recent activity.
+    /// Idle when it was last opened long ago. Without a usage record, its own files must have been
+    /// untouched for twice as long, because that is only a hint.
     public func isIdle(days: Int = 90, now: Date = Date()) -> Bool {
-        guard source != .system, case .used(let d) = lastUsed else { return false }
-        return now.timeIntervalSince(d) > Double(days) * 86400
+        guard source != .system else { return false }
+        switch lastUsed {
+        case .used(let d): return now.timeIntervalSince(d) > Double(days) * 86400
+        case .activity(let d): return now.timeIntervalSince(d) > Double(days) * 2 * 86400
+        case .running, .unknown: return false
+        }
     }
 
-    /// The way this app should be removed. Informational in this version.
+    /// What is special about removing this app, in one line.
     public var removalAdvice: String {
-        if source == .system { return "Part of macOS, so it cannot be removed." }
-        var steps: [String] = []
-        if !uninstallers.isEmpty { steps.append("It ships its own uninstaller. Use that first.") }
         switch source {
-        case .homebrew: steps.append("Installed with Homebrew: brew uninstall --cask \(sourceDetail)")
-        case .appStore: steps.append("From the App Store: move it to the Trash, then review its container.")
-        case .package: steps.append("Installed by a package: its receipt lists files outside the app.")
-        case .setapp: steps.append("Managed by Setapp: remove it from Setapp.")
-        case .steam: steps.append("Managed by Steam: uninstall it from Steam.")
-        case .direct: if uninstallers.isEmpty { steps.append("Quit it, then move the app and its files to the Trash.") }
-        case .system: break
+        case .system: return "Part of macOS, so it cannot be removed."
+        case .setapp: return "Managed by Setapp: remove it in Setapp."
+        case .steam: return "Managed by Steam: uninstall it in Steam."
+        default:
+            return systemExtensions.isEmpty ? "Wisp can remove it, and put it back until you empty the Trash."
+                : "Finder removes it, so macOS can switch off its system extension."
         }
-        if !systemExtensions.isEmpty {
-            steps.append("It has a system extension: delete the app in Finder so macOS can deactivate it.")
-        }
-        return steps.joined(separator: " ")
     }
 }

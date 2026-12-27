@@ -18,6 +18,10 @@ enum AppSettings {
         get { bool("showMenuBarIcon", default: true) }
         set { set("showMenuBarIcon", newValue) }
     }
+    static var showFreeSpace: Bool {
+        get { bool("showFreeSpace", default: false) }
+        set { set("showFreeSpace", newValue) }
+    }
     static var keepRunning: Bool {
         get { bool("keepRunning", default: true) }
         set { set("keepRunning", newValue) }
@@ -38,7 +42,7 @@ enum AppSettings {
     }
 }
 
-enum PreferencePane: String, CaseIterable { case general = "General", cleaning = "Cleaning", updates = "Updates", about = "About" }
+enum PreferencePane: String, CaseIterable { case general = "General", privacy = "Privacy", cleaning = "Cleaning", updates = "Updates", about = "About" }
 
 final class Navigation: ObservableObject {
     static let shared = Navigation()

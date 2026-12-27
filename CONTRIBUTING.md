@@ -46,6 +46,7 @@ engine/wisp.sh --self-test                                         # must end wi
 tests/e2e.sh                                                       # must end with "0 failed"
 tests/apps.sh                                                      # scanner and uninstaller, same rule
 tests/update.sh                                                    # updater, same rule
+tests/app.sh                                                       # what the app decides by itself, same rule
 scripts/build.sh                                                   # must produce a universal Wisp.dmg
 ```
 
@@ -64,8 +65,8 @@ CI runs the same four steps on every pull request.
 
 ## Rules for the uninstaller
 
-Changes in `remove/` move people's apps and files, so: no permanent delete, no password prompts, never touch a file while
-its app is still installed, and add a refuse case and an allow case to `tests/apps.sh` for anything you change.
+Changes in `remove/` move people's apps and files, so: no permanent delete, nothing run as administrator, no way for Wisp to see a password,
+never touch a file while its app is still installed, and add a refuse case and an allow case to `tests/apps.sh` for anything you change.
 
 ## Rules for the updater
 

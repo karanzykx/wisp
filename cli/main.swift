@@ -9,11 +9,14 @@ wisp apps: what is installed, how it got there, which files belong to it, and cl
 Usage
   wisp apps                       list apps, largest first (read-only)
   wisp apps info <name|bundle id> every matched file, with the reason it matched (read-only)
-  wisp apps uninstall <name>      show warnings and the plan, then ask before moving anything to the Trash
+  wisp apps uninstall <name>      show what goes, ask once, quit the app and move it all to the Trash
+  wisp apps leftovers             what apps you removed earlier left behind (add --remove to clear it)
   wisp apps history               past uninstalls
   wisp apps restore <id>          put one uninstall back from the Trash
+  wisp apps retry                 try again to move what an uninstall could not
 Uninstall options
-  --data                  also remove settings and data (kept unless you ask)
+  --keep-data             keep its settings and data
+  --data                  remove them even for browsers, databases and password managers
   --dry-run               show the plan and stop
 Options
   --sort size|used|name   order of the list (default size)
@@ -28,8 +31,10 @@ func fail(_ message: String) -> Never {
 
 var home = NSHomeDirectory(), root = "", pkgutil = "/usr/sbin/pkgutil"
 var recipeFile: String? = nil
-var spotlight = true, json = false, includeData = false, dryRun = false
-var trash: String? = nil, brew: String? = nil
+var spotlight = true, json = false, dryRun = false, removeLeftovers = false
+var keepData: Bool? = nil
+var trash: String? = nil, finderTool: String? = nil
+var pretendAccess = false
 var sort = "size", sourceFilter: InstallSource? = nil
 var words: [String] = []
 
@@ -54,8 +59,11 @@ while !arguments.isEmpty {
     case "--pkgutil": pkgutil = value(argument)
     case "--no-spotlight": spotlight = false
     case "--trash": trash = value(argument)
-    case "--brew": brew = value(argument)
-    case "--data": includeData = true
+    case "--finder": finderTool = value(argument)
+    case "--full-access": pretendAccess = true          // tests only
+    case "--data": keepData = false
+    case "--keep-data": keepData = true
+    case "--remove": removeLeftovers = true
     case "--dry-run": dryRun = true
     default:
         if argument.hasPrefix("-") { fail("Unknown option: \(argument) (try --help)") }
@@ -63,22 +71,25 @@ while !arguments.isEmpty {
     }
 }
 
-// The test hooks travel together, so a test can never reach the real Trash or Homebrew.
+// The test hooks travel together, so a test can never reach the real Trash, Finder or a password window.
 if (!root.isEmpty) != (trash != nil) { fail("--root and --trash are test hooks and are used together") }
-if !root.isEmpty && brew == nil { brew = "/usr/bin/false" }
+if root.isEmpty && finderTool != nil { fail("--finder is a test hook and needs --root") }
+if !root.isEmpty { finderTool = finderTool ?? "/usr/bin/false" }
 
 let command = words.first ?? "list"
 var query: String? = nil
 if command == "info" || command == "uninstall" {
     query = words.dropFirst().joined(separator: " ")
     if query!.isEmpty { fail("Which app? wisp apps \(command) <name>") }
-} else if !["list", "history", "restore"].contains(command) {
+} else if !["list", "history", "restore", "leftovers", "retry"].contains(command) {
     fail("Unknown command: \(words[0]) (try --help)")
 }
 
 let env = ScanEnvironment(home: home, root: root, recipeFiles: recipeFile.map { [$0] },
                           pkgutil: pkgutil, useSpotlight: spotlight)
-var removal = RemovalEnvironment(scan: env, trashDirectory: trash, brew: brew)
+var removal = RemovalEnvironment(scan: env, trashDirectory: trash)
+removal.finderTool = finderTool
+removal.fullAccess = root.isEmpty ? RemovalEnvironment.hasFullAccess : pretendAccess
 if !root.isEmpty { removal.launchctl = "/usr/bin/true"; removal.extensionsctl = "/usr/bin/true" }
 
 func runningApps() -> Set<String> {
@@ -93,7 +104,9 @@ func runningApps() -> Set<String> {
 if command == "history" {
     let list = Executor.journals(env: removal)
     if list.isEmpty { print("Nothing has been uninstalled yet.") }
-    for j in list { print("\(j.id)  \(j.appName)  \(j.entries.count) item(s)\(j.restored ? "  put back" : "")") }
+    for j in list { print("\(j.id)  \(j.appName)  \(j.entries.count) item(s)\(j.restored ? "  put back" : "")")
+        if !j.restored { for f in j.left ?? [] { print("    still there: \(tilde(f.path)). \(f.reason)") } }
+    }
     exit(0)
 }
 if command == "restore" {
@@ -103,9 +116,21 @@ if command == "restore" {
     }
     let outcome = Executor.restore(journal, env: removal)
     print("Put back \(outcome.restored) of \(journal.entries.count).")
-    for p in outcome.problems { print("  \(p)") }
-    if let cask = journal.cask { print("The app was removed by Homebrew. Reinstall it with: brew install --cask \(cask)") }
+    for p in outcome.problems + outcome.notes { print("  \(p)") }
     exit(outcome.problems.isEmpty ? 0 : 1)
+}
+
+if command == "retry" {
+    let waiting = Executor.unfinished(env: removal)
+    if waiting.isEmpty { print("Nothing is waiting."); exit(0) }
+    var open = 0
+    for j in waiting {
+        let after = Executor.retry(j, env: removal)
+        print("\(j.appName): \((j.left?.count ?? 0) - (after.left?.count ?? 0)) moved, \(after.left?.count ?? 0) still there")
+        for f in after.left ?? [] { print("  \(tilde(f.path)). \(f.reason)") }
+        open += after.left?.count ?? 0
+    }
+    exit(open == 0 ? 0 : 1)
 }
 
 let running = runningApps()
@@ -165,63 +190,70 @@ func ask(_ prompt: String) -> String? {
     return readLine()
 }
 
-func uninstall(_ app: AppRecord) -> Never {
-    let isOpen = { Planner.isOpen(app, running: runningApps()) }
-    var plan = Planner.plan(for: app, includeData: includeData, running: isOpen(), env: env)
-    print("\nUninstall \(app.name) \(app.version)  (\(app.source.label))\n")
-    for w in plan.warnings {
-        let mark = w.severity == .stop ? "STOP   " : w.severity == .careful ? "CAREFUL" : "NOTE   "
-        print("\(mark)  \(w.title). \(w.detail)")
-    }
-    for u in app.uninstallers { print("         \(tilde(u))") }
-    func section(_ title: String, _ items: [PlanItem]) {
-        guard !items.isEmpty else { return }
-        print("\n\(title)")
-        for item in items {
-            var extra = ""
-            if case .kept(let why) = item.placement { extra = "  (\(why))" }
-            print("  \(tilde(item.match.path))  \(size(item.match.kb))\(extra)")
-        }
-    }
-    if case .blocked = plan.route { print("\nNothing was changed."); exit(1) }
-    print("\nThe app\n  \(tilde(app.path))  \(size(app.appKB))")
-    section("Goes to the Trash", plan.selected)
-    section("Left in place, only the name or a recipe points to these", plan.items.filter { $0.placement == .optional })
-    section("Stays", plan.items.filter { if case .kept = $0.placement { return true }; return false })
-    section("Needs your password, commands follow", plan.items.filter { $0.placement == .admin })
-    if !includeData { print("\nSettings and data are kept. Add --data to remove them too.") }
-    if dryRun { print("\nDry run. Nothing was changed."); exit(0) }
-    if plan.running { print("\n\(app.name) is open. Quit it first. Nothing was changed."); exit(1) }
-
-    if ask("\nType the app name to uninstall it:")?.trimmingCharacters(in: .whitespaces) != app.name {
-        print("Not confirmed. Nothing was changed."); exit(1)
-    }
-    while true {
-        switch Executor.perform(plan, env: removal, isRunning: isOpen) {
-        case .success(let report):
-            print("\nMoved \(report.moved.count) item(s) to the Trash, \(size(report.movedKB)) in total.")
-            for f in report.failed { print("Could not move \(tilde(f.path)): \(f.reason)") }
-            if !report.manual.isEmpty { print("\nLeft for you:") }
-            for step in report.manual {
-                print("  \(step.title)")
-                if let c = step.command { print("    \(c)") }
-            }
-            for note in report.notes { print(note) }
-            if let id = report.journalID { print("Undo with: wisp apps restore \(id)") }
-            exit(report.failed.isEmpty ? 0 : 1)
-        case .failure(.userStep(let route)):
-            plan.route = route
-            if case .finder(let why) = route { print("\n\(why)\nDrag \(tilde(app.path)) to the Trash in Finder.") }
-            if case .terminal(let command, let why) = route { print("\n\(why)\nRun this in another window:\n  \(command)") }
-            if ask("Press Return when done, or type stop:") != "" { print("Stopped. Wisp changed nothing."); exit(1) }
-        case .failure(.appRunning):
-            print("\(app.name) is open. Nothing was changed."); exit(1)
-        case .failure(.blocked(let why)), .failure(.appStepFailed(let why)):
-            print("\(why)\nThe app's files were left alone."); exit(1)
-        }
+func section(_ title: String, _ items: [PlanItem]) {
+    guard !items.isEmpty else { return }
+    print("\n\(title)")
+    for item in items {
+        var extra = ""
+        if case .kept(let why) = item.placement { extra = "  (\(why))" }
+        print("  \(tilde(item.match.path))  \(size(item.match.kb))\(extra)")
     }
 }
 
+func uninstall(_ app: AppRecord) -> Never {
+    let isOpen: (AppRecord) -> Bool = { Planner.isOpen($0, running: runningApps()) }
+    let plan = Planner.plan(for: app, keepData: keepData, env: env)
+    print("\nUninstall \(app.name) \(app.version)  (\(app.source.label))")
+    if let why = plan.blockedReason { print("\n\(why) Nothing was changed."); exit(1) }
+    if let caution = plan.caution { print("\nCAREFUL  \(caution)") }
+    print("\nGoes to the Trash\n  \(tilde(app.path))  \(size(app.appKB))")
+    for item in plan.going { print("  \(tilde(item.match.path))  \(size(item.match.kb))\(item.placement == .admin ? "  (Finder may ask for your password)" : "")") }
+    for link in plan.links { print("  \(tilde(link))  (command line link)") }
+    if let record = plan.caskRecord { print("  \(tilde(record))  (Homebrew's record of it)") }
+    section("Left in place, it may not belong to this app", plan.items.filter { $0.placement == .optional })
+    section("Stays", plan.items.filter { if case .kept = $0.placement { return true }; return false })
+    if plan.needsPassword { print("\nFinder may ask for your password once.") }
+    if dryRun { print("\nDry run. Nothing was changed."); exit(0) }
+
+    let open = isOpen(app)
+    if ask("\n\(open ? "It is open and will be quit first. " : "")Type the app name to uninstall it:")?.trimmingCharacters(in: .whitespaces) != app.name {
+        print("Not confirmed. Nothing was changed."); exit(1)
+    }
+    if open {
+        _ = Quitter.quit([app.path])
+        if isOpen(app) { print("\(app.name) is still open, perhaps with unsaved work. Nothing was changed."); exit(1) }
+    }
+    switch Executor.perform(plan, env: removal, isRunning: isOpen) {
+    case .success(let report):
+        print("\n\(app.name) is uninstalled. \(size(report.movedKB)) moved to the Trash.")
+        for f in report.left { print("Still there: \(tilde(f.path)). \(f.reason)") }
+        for note in report.notes { print(note) }
+        if let id = report.journalID { print("Undo with: wisp apps restore \(id)") }
+        if !report.left.isEmpty { print("Try again with: wisp apps retry") }
+        exit(report.left.isEmpty ? 0 : 1)
+    case .failure(let error):
+        print(error.message); exit(1)
+    }
+}
+
+if command == "leftovers" {
+    let groups = LeftoverScanner.scan(env, apps: apps, removed: Executor.removedApps(env: removal)) {
+        root.isEmpty && Quitter.isInstalled($0)
+    }
+    if groups.isEmpty { print("No leftovers found."); exit(0) }
+    for g in groups {
+        print("\(g.name)  \(size(g.kb))  (\(g.id))")
+        for f in g.files { print("    \(tilde(f.path))  \(size(f.kb))") }
+    }
+    print("\n\(groups.count) app(s) left \(size(groups.reduce(0) { $0 + $1.kb })) behind.")
+    if !removeLeftovers { print("Nothing was changed."); exit(0) }
+    if ask("Type yes to move all of it to the Trash:") != "yes" { print("Not confirmed. Nothing was changed."); exit(1) }
+    let report = Executor.removeLeftovers(groups, env: removal)
+    print("Moved \(size(report.movedKB)) to the Trash.")
+    for f in report.left { print("Still there: \(tilde(f.path)). \(f.reason)") }
+    if let id = report.journalID { print("Undo with: wisp apps restore \(id)") }
+    exit(0)
+}
 if command == "uninstall" { uninstall(apps[0]) }
 
 if json {

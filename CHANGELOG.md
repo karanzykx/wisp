@@ -13,7 +13,43 @@ cutting a release.
 
 ## [Unreleased]
 
-Nothing yet.
+## [0.3.0] - 2026-12-27
+
+**Simpler, and nothing gets lost.** Clean and uninstall are one press each, and the menu bar shows how your Mac is doing. Copies
+of 0.2.0 can update from inside the app. If you gave Wisp Full Disk Access, turn it on again
+after the update, because macOS ties it to one version.
+
+### Added
+- **Close and clean.** Caches held by open apps used to be skipped. Wisp now shows how much they hold, offers to close
+  those apps, cleans, and opens them again. An app with unsaved work gets to ask first.
+- **Leftovers:** finds what apps you removed earlier left behind, by strict rules, and moves it to the Trash.
+- Uninstall several apps at once, or by dropping an app on the window or the Dock icon.
+- **New menu bar panel** in Wisp's own look: storage, memory and processor in one ring, network speed, the app using the most
+  memory, the last clean, and a clean you can run without opening the window. The icon is a ring that fills up with your disk.
+- **Where your space went:** Wisp remembers free space and app sizes, and tells you what grew since a couple of days ago.
+- **Nothing left behind is forgotten.** A file that could not be moved stays listed with its reason in History, Leftovers and the
+  menu bar panel, with *Try again* and *Leave it*. On the command line: `wisp apps retry`.
+- When only Full Disk Access would help, Wisp says so before it starts and shows how to turn it on. It never sends you through
+  password windows for something macOS will refuse.
+- **Wisp asks first.** Before an uninstall it lists what it is about to do, unless you gave it Full Disk Access or chose not to
+  be asked. A new **Privacy** page shows its permissions and everything it did.
+- Only one copy of Wisp runs at a time. Opening another one closes the older copy, after any clean it is busy with.
+- History entries open to show every file and where it is now.
+- Uninstalls also find recent-document lists and crash records of the app.
+
+### Changed
+- **Uninstalling is one press.** Wisp closes the app and Finder moves what macOS protects, asking for your password itself if
+  it needs it. There are no more commands to copy, and Wisp never runs anything as administrator.
+- Settings and data are now removed with an app by default, and can be put back. For browsers, password managers and
+  database or virtual machine apps they are still kept unless you choose otherwise.
+- Homebrew apps now go to the Trash like any other, so they can be put back, and Homebrew's record goes with them.
+- **New layout:** a larger window with a sidebar, one button on the Clean page, a list beside the details on the Apps page,
+  larger text and stronger contrast. Pages no longer stretch with the window.
+- Cleaning no longer repeats the whole scan, so it finishes much sooner.
+
+### Fixed
+- Quitting Wisp during an uninstall now waits until the uninstall is finished.
+- Putting an app back failed for folders such as `~/.vscode`.
 
 ## [0.2.0] - 2026-12-10
 
@@ -74,6 +110,7 @@ more categories and automation (see the roadmap).
 - Automated tests run on macOS 15 (Apple Silicon). Intel Macs and macOS 11 to 14 are supported by the build but not
   covered by CI.
 
-[Unreleased]: https://github.com/karanzykx/wisp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/karanzykx/wisp/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/karanzykx/wisp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/karanzykx/wisp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/karanzykx/wisp/releases/tag/v0.1.0

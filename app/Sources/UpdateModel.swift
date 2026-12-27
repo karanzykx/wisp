@@ -48,6 +48,7 @@ final class UpdateModel: ObservableObject {
         if Engine.isDemo { return }
         switch state { case .checking, .working, .ready: return; default: break }
         if userInitiated { state = .checking }
+        ActivityLog.note(.network, "Asked GitHub for the latest version of Wisp")
         var request = URLRequest(url: Updates.feed, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Wisp", forHTTPHeaderField: "User-Agent")
@@ -86,6 +87,7 @@ final class UpdateModel: ObservableObject {
         }
         if let why = Updates.obstacle(for: app) { state = .manual(release, why); return }
         state = .working("Downloading Wisp \(release.version)…")
+        ActivityLog.note(.network, "Downloaded Wisp \(release.version) from GitHub")
         download(signature) { sigFile in
             guard let sigFile = sigFile, let text = try? String(contentsOf: sigFile, encoding: .utf8) else {
                 self.state = .failed("The download failed. Try again."); return
@@ -204,7 +206,7 @@ struct UpdateBanner: View {
     private func strip<C: View>(_ symbol: String?, _ text: String, @ViewBuilder _ actions: () -> C) -> some View {
         HStack(spacing: 10) {
             if let symbol = symbol { Image(systemName: symbol).foregroundColor(Theme.accentA) } else { Spinner() }
-            Text(text).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundColor(.white.opacity(0.9))
+            Text(text).font(ui(12, .medium)).foregroundColor(.white.opacity(0.9))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             actions()
@@ -212,6 +214,6 @@ struct UpdateBanner: View {
         .padding(.horizontal, 14).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.accentA.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.accentA.opacity(0.25), lineWidth: 1))
-        .padding(.horizontal, 30).padding(.top, 4)
+        .padding(.horizontal, 24).padding(.top, 34)
     }
 }

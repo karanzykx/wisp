@@ -6,7 +6,7 @@ import AppKit
 enum Fmt {
     /// kb < 0 means "size not measured" (the category runs a command instead of deleting listed files).
     static func size(_ kb: Double) -> String {
-        if kb < 0 { return "Unknown" }
+        if kb < 0 { return "Not measured" }
         if kb >= 1_048_576 { return String(format: "%.2f GB", kb / 1_048_576) }
         if kb >= 1024 { return String(format: "%.0f MB", kb / 1024) }
         return String(format: "%.0f KB", kb)
@@ -31,8 +31,8 @@ enum Theme {
     static let bgBottom = Color(red: 0.04, green: 0.05, blue: 0.09)
     static let card = Color.white.opacity(0.055)
     static let stroke = Color.white.opacity(0.09)
-    static let dim = Color.white.opacity(0.55)
-    static let faint = Color.white.opacity(0.35)
+    static let dim = Color.white.opacity(0.68)
+    static let faint = Color.white.opacity(0.52)
     static let accentA = Color(red: 0.30, green: 0.85, blue: 1.0)
     static let accentB = Color(red: 0.45, green: 0.50, blue: 1.0)
     static let good = Color(red: 0.30, green: 0.92, blue: 0.62)
@@ -42,6 +42,10 @@ enum Theme {
 
     static var accent: LinearGradient {
         LinearGradient(gradient: Gradient(colors: [accentA, accentB]), startPoint: .leading, endPoint: .trailing)
+    }
+    static var danger: LinearGradient {
+        LinearGradient(gradient: Gradient(colors: [Color(red: 0.95, green: 0.36, blue: 0.40), Color(red: 0.88, green: 0.27, blue: 0.42)]),
+                       startPoint: .leading, endPoint: .trailing)
     }
     static var background: LinearGradient {
         LinearGradient(gradient: Gradient(colors: [bgTop, bgBottom]), startPoint: .top, endPoint: .bottom)
@@ -96,6 +100,7 @@ struct Category: Identifiable {
     var items: [CleanItem] = []
     var selected: Bool
     var state: CatState = .idle
+    var preset = false          // ticked when the scan finished
 }
 
 struct BigFile: Identifiable {
@@ -119,6 +124,9 @@ struct RunRecord: Codable, Identifiable {
     var date: Date
     var freedKB: Double
     var categories: [String]
+    struct Part: Codable, Hashable { let title: String; let kb: Double }
+    var parts: [Part]?              // optional, so older records still open
+    var problems: [String]?
 }
 
 // MARK: - Config files shared with the script (~/.config/wisp)

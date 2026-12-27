@@ -128,6 +128,18 @@ struct Matcher {
             }
         }
 
+        // The system's own notes about the app: recent documents and crash records.
+        let support = env.home + "/Library/Application Support"
+        let recents = support + "/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments"
+        for ending in ["sfl", "sfl2", "sfl3", "sfl4"] {
+            add("\(recents)/\(app.bundleID.lowercased()).\(ending)", .certain, "Its list of recent documents", kind: .cache)
+        }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: support + "/CrashReporter")) ?? []
+        where name.hasSuffix(".plist") && UUID(uuidString: String(name.dropLast(6).suffix(36))) != nil
+            && name.dropLast(6 + 36 + 1) == app.name[...] {
+            add("\(support)/CrashReporter/\(name)", .certain, "The system's crash record for this app", kind: .logs)
+        }
+
         // 2. Background items that start a program inside this app.
         for item in launchItems where item.program.hasPrefix(app.path + "/") {
             add(item.path, .certain, "Starts a program inside this app", kind: .background)
