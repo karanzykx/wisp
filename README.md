@@ -291,3 +291,5 @@ Wisp is free. A star helps other people find it, and if it saved you some time y
 ## License
 
 [MIT](LICENSE) © 2026 KzyKx9959
+
+Made by [Karan Pandya](https://karanpandya.in), who also makes [RepoMoor](https://github.com/karanzykx/repomoor).
