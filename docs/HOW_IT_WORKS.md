@@ -142,8 +142,10 @@ scripts/update_key.swift, setup-updates.sh   update signing
 tests/e2e.sh          end-to-end tests against a throwaway HOME
 tests/app.sh          what the app decides by itself: asking, disk space story, readings
 tests/apps.sh         scanner and uninstaller tests against a throwaway system
+tests/update.sh       updater tests: signatures, versions and refusals
+Makefile              make build, make lint, make test
 docs/                 this documentation and the README images
-.github/workflows/    CI and the tag-triggered release
+.github/workflows/    CI, CodeQL and the tag-triggered release
 ```
 
 ## Test hooks

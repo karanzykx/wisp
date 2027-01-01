@@ -18,7 +18,7 @@ Use GitHub's private reporting: **[Report a vulnerability](https://github.com/ka
 Please include your macOS version, Wisp version (`wisp --version`), what you ran, and the log from `~/Library/Logs/Wisp/`
 with personal paths removed.
 
-You can expect an acknowledgement within a few days. Fixes ship as a new release with credit in the changelog unless you
+You get a first reply within 14 days, usually within a few days. Fixes ship as a new release with credit in the changelog unless you
 prefer to stay anonymous.
 
 Ordinary bugs and feature requests belong in the public issue tracker.
