@@ -479,6 +479,31 @@ expect "leftovers move to the Trash" away "$L/Application Support/com.gone.playe
 apps restore "$(last)" >"$T/run.txt" 2>&1
 expect "and can be put back" here "$L/Application Support/com.gone.player/data"
 
+reset; ACCESS=""
+old "$L/Containers/org.lost.painter/data"
+echo yes | apps leftovers --remove >"$T/run.txt" 2>&1
+expect "a leftover that has to stay is named" says "org.lost.painter"
+apps restore "$(last)" >"$T/run.txt" 2>&1
+expect "when nothing was moved there is nothing to put back" says "Nothing was moved"
+apps history >"$T/run.txt" 2>&1
+expect "and trying does not make Wisp forget what stayed" says "still there: ~/Library/Containers/org.lost.painter"
+apps leftovers >"$T/run.txt" 2>&1
+expect "what stayed keeps the name of its app" bash -c 'grep -q "^Painter  " "$1"' _ "$T/run.txt"
+ACCESS=--full-access
+
+reset
+remove "Acme Editor" "Acme Editor"
+make_app "$S/Applications/Acme Editor.app" com.acme.editor
+file "$L/Caches/com.acme.editor.ShipIt/update"; file "$L/Application Support/com.acme.editor.helper/data"
+apps leftovers >"$T/run.txt" 2>&1
+expect "an app that was installed again has no leftovers" bash -c '! grep -q "com.acme.editor" "$1"' _ "$T/run.txt"
+
+reset
+old "$L/Containers/us.maker.drill.mountprovider/data"; old "$L/Containers/us.maker.drill.FinderSync/data"; old "$L/Containers/us.maker.mas.drill.mountprovider/data"
+apps leftovers >"$T/run.txt" 2>&1
+expect "parts of one app are listed once" test "$(grep -c '^Drill ' "$T/run.txt")" = 1
+expect "with all of its folders" test "$(grep -c 'Containers/us.maker' "$T/run.txt")" = 3
+
 group "Code rules"
 expect "the uninstaller has no permanent delete" bash -c '! grep -rnE "removeItem|unlink|rmdir\(|removefile|truncate|ftruncate|NSAppleScript|\"/bin/rm\"|\"rm\"" "$0/remove" "$0/cli"' "$ROOT"
 expect "a password is only ever typed into macOS's own window" bash -c '! grep -rnE "AuthorizationExecute|SMJobBless|/usr/bin/sudo|hidden answer|SecureField|getpass|SUDO_ASKPASS" "$0/remove" "$0/core" "$0/cli" "$0/app"' "$ROOT"

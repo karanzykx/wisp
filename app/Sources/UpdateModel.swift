@@ -160,6 +160,21 @@ final class UpdateModel: ObservableObject {
     }
 }
 
+/// After Full Disk Access was given: says that an unfinished removal can be finished, until it is.
+struct ReadyBanner: View {
+    @ObservedObject var m = AppsModel.shared
+    @ObservedObject var nav = Navigation.shared
+
+    var body: some View {
+        let count = m.ready.reduce(0) { $0 + ($1.left?.count ?? 0) }
+        if count > 0 && nav.tab != .history {
+            strip("lock.open.fill", "Wisp has Full Disk Access now. \(count) file\(count == 1 ? "" : "s") that had to stay can go to the Trash.") {
+                Button("Show") { nav.tab = .history }.buttonStyle(SoftButtonStyle())
+            }
+        }
+    }
+}
+
 /// A thin strip under the tabs, shown only when there is something to say.
 struct UpdateBanner: View {
     @ObservedObject var u = UpdateModel.shared
@@ -202,18 +217,18 @@ struct UpdateBanner: View {
             }
         }
     }
+}
 
-    private func strip<C: View>(_ symbol: String?, _ text: String, @ViewBuilder _ actions: () -> C) -> some View {
-        HStack(spacing: 10) {
-            if let symbol = symbol { Image(systemName: symbol).foregroundColor(Theme.accentA) } else { Spinner() }
-            Text(text).font(ui(12, .medium)).foregroundColor(.white.opacity(0.9))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            actions()
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.accentA.opacity(0.10)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.accentA.opacity(0.25), lineWidth: 1))
-        .padding(.horizontal, 24).padding(.top, 34)
+private func strip<C: View>(_ symbol: String?, _ text: String, @ViewBuilder _ actions: () -> C) -> some View {
+    HStack(spacing: 10) {
+        if let symbol = symbol { Image(systemName: symbol).foregroundColor(Theme.accentA) } else { Spinner() }
+        Text(text).font(ui(12, .medium)).foregroundColor(.white.opacity(0.9))
+            .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 8)
+        actions()
     }
+    .padding(.horizontal, 14).padding(.vertical, 8)
+    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.accentA.opacity(0.10)))
+    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.accentA.opacity(0.25), lineWidth: 1))
+    .padding(.horizontal, 24).padding(.top, 34)
 }

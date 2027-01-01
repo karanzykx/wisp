@@ -75,7 +75,7 @@ if [[ "${1:-}" == "apps" ]]; then
 fi
 
 # ── Options ──────────────────────────────────────────────────────────────────
-VERSION="0.3.0"
+VERSION="0.3.1"
 DRY_RUN=false; ASSUME_YES=false; SYSTEM=false; MAINT=false; LOG_DAYS=7
 APP_MODE=false; NO_REPORT=false; SELF_TEST=false; ONLY=""; INSIGHTS=false; LIST_TARGETS=false; DEP_DAYS=90
 

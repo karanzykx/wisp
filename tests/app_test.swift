@@ -87,6 +87,33 @@ func settle(_ seconds: Double = 0.2) { RunLoop.main.run(until: Date().addingTime
         expect("quitting waits for an uninstall", app.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
         AppsModel.shared.stage = .idle
 
+        print("\nThe window and the menu bar share one engine")
+        // tests/app.sh puts a stand-in next to this program: it takes the same lock as wisp.sh and removes nothing.
+        let e = Engine.shared
+        func wait(_ seconds: Double, until done: () -> Bool) { let end = Date() + seconds; while !done() && Date() < end { settle(0.05) } }
+        _ = e.quickPreview { _, _ in }
+        settle(0.3)
+        e.scan()
+        wait(8) { e.phase == .ready || e.phase == .failed }
+        expect("opening the window while the panel is looking still scans", e.phase == .ready && e.categories.count == 2)
+        var looked = false
+        _ = e.quickPreview { _, _ in looked = true }
+        settle(0.3)
+        e.clean()
+        wait(8) { e.phase == .done || e.phase == .failed }
+        expect("Clean works while the panel is looking", e.phase == .done && looked)
+        expect("the history names what was cleaned", e.history.first?.parts?.map { $0.title } == ["Old logs"])
+        e.emptyTrash()
+        wait(8) { e.phase == .done || e.phase == .failed }
+        expect("emptying the Trash afterwards is its own entry", e.history.count == 2 && e.history.first?.parts?.map { $0.title } == ["Empty the Trash"])
+
+        print("\nSaying what happened")
+        let file = LeftFile(path: "/x/Library/Containers/a.b.c", reason: "r")
+        var none = UninstallReport(appName: "Leftovers of 2 apps"); none.left = [file]
+        expect("leftovers that all stayed are not called removed", !Outcome(name: "Leftovers", path: "leftovers", report: none, problem: nil).worked)
+        var some = none; some.movedKB = 8
+        expect("leftovers that went are", Outcome(name: "Leftovers", path: "leftovers", report: some, problem: nil).worked)
+
         print("\nThe icon")
         for full in [0.0, 0.5, 1.0] { expect("draws at \(Int(full * 100))%", StatusBar.icon(full: full, angle: nil, dot: full > 0.5).tiffRepresentation != nil) }
         print("\n\(passed) passed, \(failed) failed")

@@ -51,6 +51,8 @@ final class Engine: ObservableObject {
     private var errorCode: String?
     private var toastToken = 0
     private var reopenAfter: [String] = []
+    private var waiting: (() -> Void)?           // a scan or clean of the window, until the menu bar is done with the engine
+    private var quickLooks = false               // the menu bar is only looking, so it can be stopped
 
     static let isSnapshotRun = ProcessInfo.processInfo.environment["WISP_SNAPSHOT"] != nil
 
@@ -85,14 +87,28 @@ final class Engine: ObservableObject {
     // MARK: Scan & clean
 
     func scan() {
-        guard procs["main"] == nil else { return }
+        guard procs["main"] == nil, waiting == nil else { return }
         phase = .scanning; categories = []; held = []; openApps = []; askingToQuit = false; notices = []; progress = 0
         status = "Looking for junk…"; result = nil; errorCode = nil; freedKB = 0
         refreshDisk()
-        let started = runScript(tag: "main", ["--dry-run", "--yes", "--app", "--no-report"] + rules,
-                                onEvent: { [weak self] in self?.handle($0) },
-                                onExit: { [weak self] code in self?.finishScan(code) })
-        if !started { fail("The cleaning script could not be started.") }
+        runMain(["--dry-run", "--yes", "--app", "--no-report"] + rules) { [weak self] code in self?.finishScan(code) }
+    }
+
+    /// Only one engine runs at a time. The window goes first: a look from the menu bar stops, a clean from there finishes.
+    private func runMain(_ args: [String], onExit: @escaping (Int32) -> Void) {
+        let go = { [weak self] in
+            guard let self = self else { return }
+            let started = self.runScript(tag: "main", args, onEvent: { [weak self] in self?.handle($0) }, onExit: onExit)
+            if !started { self.fail("The cleaning script could not be started.") }
+        }
+        guard let quick = procs["quick"] else { go(); return }
+        waiting = go
+        if quickLooks { quick.terminate() }
+    }
+    private func quickEnded() {
+        let next = waiting
+        waiting = nil
+        next?()
     }
 
     /// The Clean button. If open apps are keeping a worthwhile amount, asks about them first.
@@ -163,10 +179,7 @@ final class Engine: ObservableObject {
         let ids = categories.filter { $0.selected }.map { $0.id }
         guard !ids.isEmpty else { return }
         phase = .cleaning; progress = 0; status = "Starting…"; result = nil; errorCode = nil
-        let started = runScript(tag: "main", ["--yes", "--app", "--no-report", "--only", ids.joined(separator: ",")] + rules,
-                                onEvent: { [weak self] in self?.handle($0) },
-                                onExit: { [weak self] code in self?.finishClean(code) })
-        if !started { fail("The cleaning script could not be started.") }
+        runMain(["--yes", "--app", "--no-report", "--only", ids.joined(separator: ",")] + rules) { [weak self] code in self?.finishClean(code) }
     }
 
     func emptyTrash() {
@@ -187,12 +200,13 @@ final class Engine: ObservableObject {
         guard phase != .cleaning else { return false }
         var found: [(id: String, title: String, kb: Double)] = []
         var finished = false
+        quickLooks = true
         return runScript(tag: "quick", ["--dry-run", "--yes", "--app", "--no-report", "--only", Engine.quickCategories] + rules,
                          onEvent: { p in
                              if p.first == "CAT", p.count >= 5 { found.append((p[1], p[2], Double(p[4]) ?? 0)) }
                              if p.first == "RESULT" { finished = true }
                          },
-                         onExit: { _ in done(found, finished) })
+                         onExit: { [weak self] _ in done(found, finished); self?.quickEnded() })
     }
 
     /// Cleans exactly what the preview listed. Calls back with the space freed, or nil.
@@ -200,6 +214,7 @@ final class Engine: ObservableObject {
         guard phase != .cleaning, !Engine.isSnapshotRun, !found.isEmpty else { return false }
         var freed: Double?
         let ids = found.map { $0.id }.joined(separator: ",")
+        quickLooks = false
         return runScript(tag: "quick", ["--yes", "--app", "--no-report", "--only", ids] + rules,
                          onEvent: { p in
                              if p.first == "RESULT", p.count >= 5, let kb = Double(p[2]),
@@ -211,6 +226,7 @@ final class Engine: ObservableObject {
                                  if self.phase == .ready || self.phase == .done { self.scan() }
                              }
                              done(freed)
+                             self?.quickEnded()
                          })
     }
 
@@ -314,7 +330,7 @@ final class Engine: ObservableObject {
         }
         freedKB = max(kb, after - before)    // brew / docker / pnpm savings only show up as free space
         let names = categories.filter { $0.selected }.map { $0.title }
-        let sizes = categories.compactMap { c -> RunRecord.Part? in
+        let sizes = categories.filter { $0.selected }.compactMap { c -> RunRecord.Part? in
             if case .done(let kb) = c.state { return RunRecord.Part(title: c.title, kb: kb) }
             return nil
         }
@@ -359,6 +375,7 @@ final class Engine: ObservableObject {
                 guard let self = self else { return }
                 if error == nil {
                     self.bigFiles.removeAll { $0.path == file.path }
+                    ActivityLog.note(.removed, "Moved \(file.name) to the Trash")
                     self.showToast("Moved to the Trash. Use Put Back in the Trash to undo.")
                     self.refreshDisk()
                 } else {
@@ -565,7 +582,7 @@ final class Engine: ObservableObject {
         ]
         keepEntries = ["~/Library/Caches/com.spotify.client", "Obsidian"]
         rootEntries = ["~/Work/clients"]
-        scriptVersion = "0.3.0"
+        scriptVersion = "0.3.1"
 
         phase = cleaning ? .cleaning : (done ? .done : .ready)
         readySince = Date.distantPast
