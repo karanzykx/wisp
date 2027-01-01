@@ -70,6 +70,8 @@ public struct UninstallReport {
     public var kept: [(path: String, reason: String)] = []
     public var notes: [String] = []
     public var journalID: String? = nil
+    /// Finder does not always say where something went, so the list alone is not enough to tell.
+    public var didMove: Bool { !moved.isEmpty || movedKB > 0 }
 }
 
 public enum UninstallError: Error, Equatable {
@@ -224,9 +226,11 @@ public enum Executor {
         return .success(report)
     }
 
+    private static let leftoverSuffix = " leftovers"
+
     /// Moves leftovers of apps that are already gone to the Trash.
     public static func removeLeftovers(_ groups: [Leftover], env: RemovalEnvironment) -> UninstallReport {
-        let name = groups.count == 1 ? "\(groups[0].name) leftovers" : "Leftovers of \(groups.count) apps"
+        let name = groups.count == 1 ? groups[0].name + leftoverSuffix : "Leftovers of \(groups.count) apps"
         var report = UninstallReport(appName: name)
         var journal = Journal(id: journalID("leftovers", env: env), appName: name, date: Date(), entries: [],
                               bundleID: groups.count == 1 ? groups[0].id : nil)
@@ -330,7 +334,8 @@ public enum Executor {
                     return ["Containers", "Application Scripts"].contains(folder) && LeftoverScanner.isAppID($0.lastPathComponent)
                 }?.lastPathComponent
             }
-            if let id = id, apps[id.lowercased()] == nil { apps[id.lowercased()] = j.appName }
+            let name = j.appName.hasSuffix(leftoverSuffix) ? String(j.appName.dropLast(leftoverSuffix.count)) : j.appName
+            if let id = id, apps[id.lowercased()] == nil { apps[id.lowercased()] = name }
         }
         return apps
     }
@@ -338,6 +343,8 @@ public enum Executor {
     /// Puts back everything recorded for one uninstall. `problems` is what should have worked and did not;
     /// `notes` is what only comes back by installing the app again.
     public static func restore(_ journal: Journal, env: RemovalEnvironment) -> (restored: Int, problems: [String], notes: [String]) {
+        // Marking this as put back would also forget what is still waiting.
+        if journal.entries.isEmpty { return (0, ["Nothing was moved, so there is nothing to put back."], []) }
         var restored = 0
         var problems: [String] = [], notes: [String] = []
         let rules = PathRules(env: env.scan)

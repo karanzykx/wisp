@@ -350,11 +350,11 @@ private struct DonePane: View {
     @ObservedObject var m: AppsModel
     let outcomes: [Outcome]
     var body: some View {
-        let done = outcomes.filter { $0.report != nil }
+        let done = outcomes.filter { $0.worked }
         let problems = outcomes.compactMap { o in o.problem.map { (o.name, $0) } }
-        let left = done.flatMap { $0.report!.left }
+        let left = outcomes.flatMap { $0.report?.left ?? [] }
         let notes = done.flatMap { $0.report!.notes }
-        let ids = done.compactMap { $0.report!.journalID }
+        let ids = outcomes.compactMap { $0.report?.journalID }
         Pane {
             Image(systemName: done.isEmpty ? "exclamationmark.circle" : "checkmark.circle.fill").font(.system(size: 60, weight: .light))
                 .foregroundColor(done.isEmpty ? Theme.warn : Theme.good)
@@ -370,7 +370,7 @@ private struct DonePane: View {
             }.padding(.top, 18)
             if !left.isEmpty, let j = m.unfinished.first(where: { ids.contains($0.id) }) { LeftCard(m: m, journal: j).padding(.top, 14) }
             HStack(spacing: 10) {
-                if !ids.isEmpty {
+                if done.contains(where: { !$0.report!.moved.isEmpty }) {
                     Button("Put back") { m.putBack(Executor.journals(env: RemovalEnvironment()).filter { ids.contains($0.id) }) }.buttonStyle(SoftButtonStyle())
                 }
                 Button("Done") { m.leave() }.buttonStyle(SoftButtonStyle())
@@ -423,13 +423,14 @@ struct LeftCard: View {
     @State private var open = false
     var body: some View {
         let left = journal.left ?? []
+        let ready = m.ready.contains { $0.id == journal.id }
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundColor(Theme.warn)
+                Image(systemName: ready ? "lock.open.fill" : "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundColor(ready ? Theme.accentA : Theme.warn)
                 Text("\(journal.appName): \(left.count) file\(left.count == 1 ? "" : "s") still here").font(ui(13, .semibold)).foregroundColor(.white)
                 Spacer(minLength: 0)
             }
-            let sameReason = Set(left.map { $0.reason }).count == 1 && left.count > 1
+            let sameReason = ready || (Set(left.map { $0.reason }).count == 1 && left.count > 1)
             ForEach(open ? left : Array(left.prefix(4))) { file in
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
@@ -442,12 +443,12 @@ struct LeftCard: View {
                 }
             }
             if left.count > 4 && !open { Button("Show all \(left.count)") { withAnimation { open = true } }.buttonStyle(LinkButtonStyle()) }
-            if sameReason { Text(left[0].reason).font(ui(12)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true) }
+            if sameReason { Text(ready ? "Wisp has Full Disk Access now, so it can move \(left.count == 1 ? "it" : "them")." : left[0].reason).font(ui(12)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 14) {
                 if !Access.hasFullDisk && Executor.waitsForAccess(journal) {
                     Button("Turn on Full Disk Access") { Consent.shared.showAccess(for: journal.appName) }.buttonStyle(SoftButtonStyle())
                 } else {
-                    Button("Try again") { m.retry(journal) }.buttonStyle(SoftButtonStyle()).disabled(m.isWorking)
+                    Button(ready ? "Finish now" : "Try again") { m.retry(journal) }.buttonStyle(SoftButtonStyle()).disabled(m.isWorking)
                 }
                 Spacer(minLength: 0)
                 Button("Leave it") { m.leaveBehind(journal) }.buttonStyle(LinkButtonStyle())

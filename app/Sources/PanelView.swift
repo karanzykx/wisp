@@ -32,7 +32,7 @@ struct PanelView: View {
             networkCard
             if let story = w.story { spaceCard(story) }
             if let b = s.busiest { busiestCard(b) }
-            if let j = m.unfinished.first { unfinishedCard(j) }
+            if let j = m.ready.first ?? m.unfinished.first { unfinishedCard(j) }
             footer
         }
         .padding(16).frame(width: 336).fixedSize(horizontal: false, vertical: true)
@@ -170,10 +170,11 @@ struct PanelView: View {
     }
 
     private func unfinishedCard(_ j: Journal) -> some View {
-        card {
+        let count = "\(j.left?.count ?? 0) file\(j.left?.count == 1 ? "" : "s")", ready = m.ready.contains { $0.id == j.id }
+        return card {
             HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(Theme.warn)
-                words(j.appName, "\(j.left?.count ?? 0) file\(j.left?.count == 1 ? "" : "s") could not be removed")
+                Image(systemName: ready ? "lock.open.fill" : "exclamationmark.triangle.fill").foregroundColor(ready ? Theme.accentA : Theme.warn)
+                words(j.appName, ready ? "\(count) can be removed now" : "\(count) could not be removed")
                 Spacer(minLength: 0)
                 pill("Finish") { open(.history) }
             }

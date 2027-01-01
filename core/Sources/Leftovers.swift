@@ -68,6 +68,14 @@ public enum LeftoverScanner {
         }
         for app in apps { if let r = app.recipe, let recipe = book.recipes[r] { known.formUnion(recipe.identifiers.map(vendor)) } }
 
+        // An app that is installed again is not gone, and neither are the parts of a relative such as com.acme.app.beta.
+        let removed = removed.filter { !present.contains($0.key) && !isInstalled($0.key) }
+        func removal(of id: String) -> String? {
+            removed.keys.filter { id == $0 || id.hasPrefix($0 + ".") }.max { $0.count < $1.count }.flatMap { key in
+                present.contains { $0.count > key.count && (id == $0 || id.hasPrefix($0 + ".")) } ? nil : key
+            }
+        }
+
         var found: [String: [(path: String, folder: String)]] = [:]
         for place in places {
             let base = env.home + "/Library/" + place.folder
@@ -76,9 +84,7 @@ public enum LeftoverScanner {
                 else { continue }
                 let id = String(name.dropLast(place.suffix.count))
                 let path = base + "/" + name
-                let low = id.lowercased()
-                let surelyGone = removed.keys.contains { low == $0 || low.hasPrefix($0 + ".") } && !present.contains(low)
-                guard isAppID(id), surelyGone || !known.contains(vendor(id)), rules.allows(path) else { continue }
+                guard isAppID(id), removal(of: id.lowercased()) != nil || !known.contains(vendor(id)), rules.allows(path) else { continue }
                 found[id.lowercased(), default: []].append((path, place.folder))
             }
         }
@@ -91,15 +97,20 @@ public enum LeftoverScanner {
         }
 
         let limit = Date().addingTimeInterval(-quietDays * 86_400)
-        return groups.compactMap { id, files -> Leftover? in
+        let all = groups.compactMap { id, files -> Leftover? in
             let folders = Set(files.map { $0.folder })
             let sign = names[id] != nil || folders.contains("Containers")
                 || (folders.count >= 2 && !folders.isDisjoint(with: ["Preferences", "Saved Application State"]))
-            let known = removed.keys.filter { id == $0 || id.hasPrefix($0 + ".") }.max { $0.count < $1.count }, surelyGone = known != nil
+            let known = removal(of: id), surelyGone = known != nil
             guard sign || surelyGone, !isInstalled(id) else { return nil }
             guard surelyGone || !files.contains(where: { (Measure.modified($0.path) ?? .distantPast) > limit }) else { return nil }
             return Leftover(id: id, name: known.flatMap { removed[$0] } ?? names[id] ?? readable(files[0].path, id: id),
                             files: files.map { LeftoverFile(path: $0.path, kb: openPrivate || $0.folder != "Containers" ? Measure.kilobytes($0.path) : nil) }.sorted { $0.path < $1.path })
-        }.sorted { $0.kb > $1.kb }
+        }
+        // Parts of one app can have identifiers that do not start alike (com.acme.app.sync, com.acme.store.app.sync).
+        return Dictionary(grouping: all) { vendor($0.id) + " " + $0.name.lowercased() }.values.map { parts in
+            let first = parts.min { ($0.id.count, $0.id) < ($1.id.count, $1.id) }!
+            return Leftover(id: first.id, name: first.name, files: parts.flatMap { $0.files }.sorted { $0.path < $1.path })
+        }.sorted { ($1.kb, $0.id) < ($0.kb, $1.id) }
     }
 }

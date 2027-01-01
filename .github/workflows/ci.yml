@@ -15,14 +15,9 @@ permissions:
 jobs:
   lint:
     name: Lint
-    runs-on: macos-15
+    runs-on: ubuntu-latest      # comes with ShellCheck, and needs no Mac
     steps:
       - uses: actions/checkout@v4
-      - name: Install ShellCheck
-        run: command -v shellcheck >/dev/null || brew install shellcheck
-      - name: Syntax check (bash 3.2, the macOS default)
-        run: |
-          for f in engine/wisp.sh scripts/*.sh tests/*.sh; do /bin/bash -n "$f"; done
       - name: ShellCheck
         run: shellcheck -s bash engine/wisp.sh scripts/*.sh tests/*.sh
 
@@ -31,6 +26,9 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Syntax check (bash 3.2, the macOS default)
+        run: |
+          for f in engine/wisp.sh scripts/*.sh tests/*.sh; do /bin/bash -n "$f"; done
       - name: Engine self-test
         run: /bin/bash engine/wisp.sh --self-test
       - name: End-to-end tests

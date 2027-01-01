@@ -19,7 +19,7 @@ Your files, browser logins, passkeys and passwords are never touched.
 [Homebrew](#install) · [How it stays safe](docs/SAFETY.md) · [How it works](docs/HOW_IT_WORKS.md) ·
 [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
-> **Status: preview release (v0.3.0).** Wisp is tested and usable, but it is early: behaviour can still change between
+> **Status: preview release (v0.3.1).** Wisp is tested and usable, but it is early: behaviour can still change between
 > 0.x versions, and the app is not notarised by Apple. New versions are small and numbered; what is planned next is
 > in the [Roadmap](#roadmap). Ideas and bug reports are very welcome.
 
@@ -263,7 +263,7 @@ previews: usable and tested, but still evolving. The plan is public, tracked in
 |---|---|
 | **0.1.0** | First public preview: app, engine, safety checks, DMG download, Homebrew tap |
 | **0.2.0** | Apps view, uninstaller with undo, menu bar Quick Clean, Preferences and signed in-app updates |
-| **0.3.0** (current) | One-press clean that handles open apps, one-press uninstall that keeps track of anything left behind, leftovers of removed apps, menu bar panel, Privacy page, new layout |
+| **0.3** (current) | One-press clean that handles open apps, one-press uninstall that keeps track of anything left behind, leftovers of removed apps, menu bar panel, Privacy page, new layout |
 | **0.4.0** (next) | Developer tool uninstalls and suggestions, more cleaning categories, scheduled cleans |
 | **1.0.0** | Notarised app, stable safety rules, submission to official Homebrew |
 

@@ -13,6 +13,26 @@ cutting a release.
 
 ## [Unreleased]
 
+## [0.3.1] - 2027-01-01
+
+Fixes for 0.3.0. If you gave Wisp Full Disk Access, turn it on again after the update, because macOS ties it to one version.
+
+### Added
+- Once Wisp has Full Disk Access, it says which files of an earlier removal can go now, in the window and in the menu bar panel,
+  and finishes the job with one press.
+
+### Changed
+- Parts of one removed app are listed once under Leftovers, not once for each part.
+
+### Fixed
+- Opening the window while the menu bar panel was still looking for junk ended in "Another clean is already running". The window
+  now goes first.
+- An app that was uninstalled and then installed again could have files listed as leftovers.
+- "Put back" on a removal where nothing had moved made Wisp forget the files that stayed. It now says there is nothing to put back.
+- Leftovers that all had to stay are no longer reported as removed.
+- Emptying the Trash after a clean no longer repeats the earlier categories in its History entry.
+- Files moved to the Trash from Large Files are written down on the Privacy page, like everything else.
+
 ## [0.3.0] - 2026-12-27
 
 **Simpler, and nothing gets lost.** Clean and uninstall are one press each, and the menu bar shows how your Mac is doing. Copies
@@ -110,7 +130,8 @@ more categories and automation (see the roadmap).
 - Automated tests run on macOS 15 (Apple Silicon). Intel Macs and macOS 11 to 14 are supported by the build but not
   covered by CI.
 
-[Unreleased]: https://github.com/karanzykx/wisp/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/karanzykx/wisp/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/karanzykx/wisp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/karanzykx/wisp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/karanzykx/wisp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/karanzykx/wisp/releases/tag/v0.1.0

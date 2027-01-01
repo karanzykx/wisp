@@ -168,7 +168,7 @@ struct HistoryView: View {
     }
 
     private func removalRow(_ j: Journal) -> some View {
-        row(j.id, "trash", Theme.accentA, j.restored ? "\(j.appName), put back" : "Removed \(j.appName)", j.date, side: {
+        row(j.id, "trash", Theme.accentA, j.restored ? "\(j.appName), put back" : j.entries.isEmpty && j.movedKB == nil ? "\(j.appName): nothing was moved" : "Removed \(j.appName)", j.date, side: {
             if !j.restored && !j.entries.isEmpty { Button("Put back") { m.putBack([j]) }.buttonStyle(SoftButtonStyle()).disabled(m.isWorking) }
         }) {
             if let kb = j.movedKB, kb > 0 { Text("\(Fmt.size(kb)) moved to the Trash").font(ui(12)).foregroundColor(Theme.dim) }

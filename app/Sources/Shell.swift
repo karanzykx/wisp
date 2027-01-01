@@ -221,6 +221,7 @@ struct RootView: View {
             ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
                     UpdateBanner()
+                    ReadyBanner()
                     Group {
                         switch nav.tab {
                         case .clean: CleanView(e: e)
@@ -250,7 +251,7 @@ struct RootView: View {
         .onDrop(of: [UTType.fileURL], isTargeted: $dropping, perform: drop)
     }
 
-    @ViewBuilder private var consentSheet: some View { 
+    @ViewBuilder private var consentSheet: some View {
         if let r = consent.request { ConsentSheet(request: r) } else if let what = consent.needsAccess { AccessSheet(what: what) }
     }
 

@@ -13,6 +13,8 @@ struct Outcome: Identifiable {
     let report: UninstallReport?
     let problem: String?
     var id: String { path }
+    /// An app that is reported on is gone. Leftovers can all have stayed.
+    var worked: Bool { report.map { path != "leftovers" || $0.didMove } ?? false }
 }
 
 final class AppsModel: ObservableObject {
@@ -270,7 +272,7 @@ final class AppsModel: ObservableObject {
     private func note(_ report: UninstallReport) {
         let more = report.moved.count - 1, left = report.left.count
         let stayed = "\(left) file\(left == 1 ? "" : "s") could not be moved"
-        if report.moved.isEmpty { ActivityLog.note(.removed, "\(report.appName): \(stayed)"); return }
+        if !report.didMove { ActivityLog.note(.removed, "\(report.appName): \(stayed)"); return }
         ActivityLog.note(.removed, "Moved \(report.appName)\(more > 0 && report.moved[0].isApp ? " and \(more) of its files" : "") to the Trash"
                          + (left == 0 ? "" : ". \(stayed)"))
     }
@@ -312,6 +314,12 @@ final class AppsModel: ObservableObject {
     var unlisted: [Journal] {
         let listed = Set(leftovers.flatMap { $0.files.map { $0.path } })
         return unfinished.filter { !($0.left ?? []).allSatisfy { listed.contains($0.path) } }
+    }
+
+    /// What only waited for Full Disk Access, now that Wisp has it.
+    var ready: [Journal] {
+        if Engine.isDemo && ProcessInfo.processInfo.environment["WISP_SHEET"] != "ready" { return [] }
+        return Access.hasFullDisk ? unfinished.filter(Executor.waitsForAccess) : []
     }
 
     /// Tries again to move what an uninstall could not.
