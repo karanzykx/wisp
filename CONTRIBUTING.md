@@ -41,16 +41,27 @@ open dist/Wisp.app
 ## Before you open a pull request
 
 ```bash
-shellcheck -s bash engine/wisp.sh scripts/*.sh tests/*.sh      # must print nothing
-engine/wisp.sh --self-test                                         # must end with "All self-tests passed."
-tests/e2e.sh                                                       # must end with "0 failed"
-tests/apps.sh                                                      # scanner and uninstaller, same rule
-tests/update.sh                                                    # updater, same rule
-tests/app.sh                                                       # what the app decides by itself, same rule
-scripts/build.sh                                                   # must produce a universal Wisp.dmg
+make lint       # ShellCheck, must print nothing
+make test       # the self-test and the four suites below, each must end with "0 failed"
+make build      # must produce a universal Wisp.dmg
 ```
 
-CI runs the same four steps on every pull request.
+| Suite | What it covers |
+|---|---|
+| `engine/wisp.sh --self-test` | the guard that decides what may be deleted |
+| `tests/e2e.sh` | whole cleans in a throwaway home folder |
+| `tests/apps.sh` | the app scanner and the uninstaller |
+| `tests/update.sh` | the updater |
+| `tests/app.sh` | what the app decides by itself |
+
+CI runs the same steps on every pull request and treats Swift compiler warnings as errors. CodeQL also checks the Swift code
+and the workflows for security problems.
+
+## Tests come with the change
+
+New functionality needs tests in the suite that covers that part of Wisp, in the same pull request. A bug fix needs a test
+that fails without the fix. If something cannot be tested automatically, such as how a screen looks, say in the pull request
+how you checked it.
 
 ## Rules for changes that touch deletion
 

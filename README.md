@@ -12,6 +12,7 @@ Your files, browser logins, passkeys and passwords are never touched.
 [![CI](https://github.com/karanzykx/wisp/actions/workflows/ci.yml/badge.svg)](https://github.com/karanzykx/wisp/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/karanzykx/wisp?label=release)](https://github.com/karanzykx/wisp/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/19134/badge)](https://www.bestpractices.dev/projects/19134)
 ![macOS 11+](https://img.shields.io/badge/macOS-11%2B-black)
 ![Apple Silicon and Intel](https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-success)
 
@@ -229,7 +230,7 @@ cd wisp
 scripts/build.sh        # → dist/Wisp.app, dist/Wisp.dmg, dist/Wisp.dmg.sha256
 ```
 
-Run the tests with `engine/wisp.sh --self-test`, `tests/e2e.sh`, `tests/apps.sh` and `tests/app.sh`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Run the tests with `make test`. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## FAQ
 

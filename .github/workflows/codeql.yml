@@ -1,0 +1,50 @@
+name: CodeQL
+
+# Looks for security problems in the Swift code and in the workflows. ShellCheck covers the shell scripts (see ci.yml).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  swift:
+    name: Swift
+    runs-on: macos-15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: swift
+          build-mode: manual
+      - name: Compile what CodeQL should read
+        run: |
+          swiftc -parse-as-library -target arm64-apple-macos11.0 core/Sources/*.swift remove/Sources/*.swift \
+            update/Sources/*.swift app/Sources/*.swift -o "$RUNNER_TEMP/Wisp"
+          swiftc -target arm64-apple-macos11.0 core/Sources/*.swift remove/Sources/*.swift cli/main.swift -o "$RUNNER_TEMP/wisp-apps"
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: swift
+
+  workflows:
+    name: Workflows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: actions
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: actions

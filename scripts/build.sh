@@ -4,6 +4,7 @@
 #   scripts/build.sh                 ad-hoc signed build (what CI and releases use)
 #   WISP_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" scripts/build.sh
 #                                    sign with your Developer ID (hardened runtime)
+#   WISP_STRICT=1 scripts/build.sh   stop at any compiler warning (what CI uses)
 #
 # Needs only the Xcode Command Line Tools:  xcode-select --install
 set -euo pipefail
@@ -31,10 +32,10 @@ rm -rf "$DIST"; mkdir -p "$WORK" "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 step "Compiling for Apple Silicon and Intel (macOS $MIN_OS+)"
 for arch in arm64 x86_64; do
-  swiftc -O -parse-as-library -target "$arch-apple-macos$MIN_OS" \
+  swiftc -O ${WISP_STRICT:+-warnings-as-errors} -parse-as-library -target "$arch-apple-macos$MIN_OS" \
     "$ROOT"/core/Sources/*.swift "$ROOT"/remove/Sources/*.swift "$ROOT"/update/Sources/*.swift \
     "$ROOT"/app/Sources/*.swift -o "$WORK/Wisp-$arch"
-  swiftc -O -target "$arch-apple-macos$MIN_OS" \
+  swiftc -O ${WISP_STRICT:+-warnings-as-errors} -target "$arch-apple-macos$MIN_OS" \
     "$ROOT"/core/Sources/*.swift "$ROOT"/remove/Sources/*.swift "$ROOT/cli/main.swift" -o "$WORK/wisp-apps-$arch"
 done
 lipo -create "$WORK/Wisp-arm64" "$WORK/Wisp-x86_64" -output "$APP/Contents/MacOS/Wisp"
